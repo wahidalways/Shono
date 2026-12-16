@@ -251,20 +251,18 @@ function NameForm({ e }: { e: ReturnType<typeof useEqEditor> }) {
   );
 }
 
-/** The EQ page; `one`: all of it in one card (a tablet's Dashboard, where it sits among other cards); `fill`: that
- * card fills the height it's given, the curve taking the room. */
-export function EqPage({ b, ui, one, fill }: { b: BudPilot; ui: Ui; one?: boolean; fill?: boolean }) {
+/** The EQ page; `one`: all of it in one card (a tablet's Dashboard, where it sits among other cards). */
+export function EqPage({ b, ui, one }: { b: BudPilot; ui: Ui; one?: boolean }) {
   if (b.status !== "connected" || !b.state) return <NotConnected b={b} />;
-  return <Eq b={b} ui={ui} one={one} fill={fill} />;
+  return <Eq b={b} ui={ui} one={one} />;
 }
 
-function Eq({ b, ui, one, fill }: { b: BudPilot; ui: Ui; one?: boolean; fill?: boolean }) {
+function Eq({ b, ui, one }: { b: BudPilot; ui: Ui; one?: boolean }) {
   const c = useColors();
   const e = useEqEditor(b);
   const my = b.myEqs;
   const [deleting, setDeleting] = useState<{ id: string; name: string }>();
   const [menu, setMenu] = useState<Anchor>(); // the one-card form's ⋯ menu, beside its button
-  const [room, setRoom] = useState(230); // `fill`: the curve's height, as much as the card has
   const { name, tag } = eqTitle(b, e);
   // the band the stepper adjusts: the last point touched, on this EQ (picking another EQ puts the hint back)
   const [pick, setPick] = useState<{ band: number; on: string }>();
@@ -319,7 +317,9 @@ function Eq({ b, ui, one, fill }: { b: BudPilot; ui: Ui; one?: boolean; fill?: b
           onCommit={e.commit}
           onStep={tick}
           onPick={(i) => setPick({ band: i, on: name })}
-          height={one ? room : ui.tablet ? 320 : 264} // taller than it was (220): more room per dB for a finger
+          // taller than it was (220): more room per dB for a finger. The Dashboard's card is as tall as it needs (the curve
+          // used to take whatever its column had spare, so its size followed the touch list's)
+          height={one ? 260 : ui.tablet ? 320 : 264}
         />
   );
   const note =
@@ -361,7 +361,7 @@ function Eq({ b, ui, one, fill }: { b: BudPilot; ui: Ui; one?: boolean; fill?: b
   if (one) {
     const actions = all.filter((a) => !a.primary && !a.off); // Save sits in the card's heading; the rest in its ⋯ menu
     return (
-      <Card style={fill && s.grow}>
+      <Card>
         {sheets}
         <CardHead
           title={`Equalizer · ${name}`}
@@ -387,15 +387,7 @@ function Eq({ b, ui, one, fill }: { b: BudPilot; ui: Ui; one?: boolean; fill?: b
             </View>
           }
         />
-        {fill ? (
-          // the curve takes what the card has beyond its other parts (at least its usual height). It lies over that
-          // space rather than filling it, so it never holds the column taller than the others need
-          <View style={s.curveRoom} onLayout={(ev) => setRoom(Math.max(230, Math.floor(ev.nativeEvent.layout.height)))}>
-            <View style={StyleSheet.absoluteFill}>{curve}</View>
-          </View>
-        ) : (
-          curve
-        )}
+        {curve}
         {note}
         <View style={[s.rule, { backgroundColor: c.hair }]} />
         {pills}
@@ -1047,7 +1039,6 @@ const s = StyleSheet.create({
   value: { flexDirection: "row", alignItems: "center", gap: 4, height: 34, paddingLeft: 12, paddingRight: 8, borderRadius: 17, maxWidth: 170 },
   accents: { gap: 8 },
   check: { position: "absolute" },  rule: { height: StyleSheet.hairlineWidth, marginVertical: 2 },
-  curveRoom: { flex: 1, minHeight: 230, justifyContent: "center" },
   chipsHead: { paddingTop: 12, borderTopWidth: StyleSheet.hairlineWidth },
   chipsGap: { height: 10 },
   fn: { width: "31.5%", minHeight: 86, borderRadius: 18, borderWidth: 1.5, alignItems: "center", justifyContent: "center", gap: 8, padding: 8 },

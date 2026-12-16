@@ -86,9 +86,12 @@ export function useGlassColors() {
 
 /** A piece of glass that blurs `target` (the content under it). The outer layer carries the rim and shadow and
  * doesn't clip, so they spill past the edge; the inner one clips the blur and fill to the shape. `flat`: no rim or
- * shadow. `fill`: a denser tint than the default (used while glass is on; glass off keeps the solid colour). */
-export function Glass({ target, radius, flat, fill, style, children }: { target: RefObject<ViewNode | null>; radius: number; flat?: boolean; fill?: string; style?: StyleProp<ViewStyle>; children?: ReactNode }) {
+ * shadow. `fill`: a denser tint than the default (used while glass is on; glass off keeps the solid colour). `still`:
+ * the fill alone, no live blur (where the fill is dense enough that the blur barely shows: it re-blurred everything
+ * under it on every frame anything moved). */
+export function Glass({ target, radius, flat, fill, still, style, children }: { target: RefObject<ViewNode | null>; radius: number; flat?: boolean; fill?: string; still?: boolean; style?: StyleProp<ViewStyle>; children?: ReactNode }) {
   const g = useGlassColors();
+  const live = g.blur && !still;
   return (
     <View
       style={[
@@ -98,7 +101,7 @@ export function Glass({ target, radius, flat, fill, style, children }: { target:
       ]}
     >
       <View style={[StyleSheet.absoluteFill, { borderRadius: radius, overflow: "hidden" }]}>
-        {g.blur && <BlurView blurTarget={target} blurMethod="dimezisBlurViewSdk31Plus" intensity={60} tint={g.tint} style={StyleSheet.absoluteFill} />}
+        {live && <BlurView blurTarget={target} blurMethod="dimezisBlurViewSdk31Plus" intensity={60} tint={g.tint} style={StyleSheet.absoluteFill} />}
         <View style={[StyleSheet.absoluteFill, { backgroundColor: g.blur ? (fill ?? g.fill) : g.fill }]} />
       </View>
       {children}
@@ -107,14 +110,15 @@ export function Glass({ target, radius, flat, fill, style, children }: { target:
 }
 
 /** The phone's top bar: the same milky Frost as the cards, over a real blur of the page, with a hairline under it.
- * Glass off: the plain bar colour. */
-export function FrostBar({ target, style }: { target: RefObject<ViewNode | null>; style?: StyleProp<ViewStyle> }) {
+ * Glass off: the plain bar colour. `blur`: false while the bar can't be seen (at the top of a page it's see-through),
+ * so its blur isn't redrawn on every frame for nothing. */
+export function FrostBar({ target, blur = true, style }: { target: RefObject<ViewNode | null>; blur?: boolean; style?: StyleProp<ViewStyle> }) {
   const c = useColors();
   const g = useGlassColors();
   const fill = !g.blur ? g.fill : c.dark ? `rgba(24, 26, 31, ${BLURS ? 0.72 : 0.94})` : `rgba(255, 255, 255, ${BLURS ? 0.66 : 0.94})`;
   return (
     <View style={[style, { overflow: "hidden", borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.dark ? "rgba(255, 255, 255, 0.07)" : "rgba(20, 30, 50, 0.08)" }]}>
-      {g.blur && <BlurView blurTarget={target} blurMethod="dimezisBlurViewSdk31Plus" intensity={70} tint={g.tint} style={StyleSheet.absoluteFill} />}
+      {g.blur && blur && <BlurView blurTarget={target} blurMethod="dimezisBlurViewSdk31Plus" intensity={70} tint={g.tint} style={StyleSheet.absoluteFill} />}
       <View style={[StyleSheet.absoluteFill, { backgroundColor: fill }]} />
     </View>
   );

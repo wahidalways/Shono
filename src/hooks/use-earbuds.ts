@@ -7,7 +7,7 @@ import { desktop } from "@/hooks/use-desktop";
 import type { Transport } from "@/jieli/client";
 import { Earbuds, type EarbudsState, noiseModeMask, storedAncLevel, withEq } from "@/jieli/earbuds";
 import { addCorrection, type Correction } from "@/utils/corrections";
-import { holdsWhenSoundLeaves, READ_MS, readEvery, retryWait } from "@/utils/connection";
+import { holdsWhenSoundLeaves, nextTryWait, READ_MS, readEvery } from "@/utils/connection";
 import { atSwitchOn, byPressAndHold, cameOnAbove, caseChanged } from "@/utils/noise-switch";
 import { later, sleep } from "@/utils/later";
 import { loadPref, savePref } from "@/utils/prefs";
@@ -37,6 +37,10 @@ const BACKOFF_MS = 4000; // then wait this long before trying again; their reset
 const VERIFY_DELAY_MS = 150; // then ask the earbuds what they're in
 const SETTLE_MS = 1500; // and say it once more, after their own switch has finished
 const OWN_CHANGE_MS = 2000; // after the user picks a mode the earbuds report the old one for a moment: not drift
+// put-backs allowed each time an earbud powers up (leaves or enters the case, or Shono finds them freshly on). The
+// firmware switches once or twice then; more means something keeps switching back (a press and hold too soon after
+// power-up, or the firmware itself), and Shono fighting it flipped the mode over and over until a trip to the case
+const MAX_PUT_BACKS = 4;
 const MODE_NAMES = ["Off", "ANC", "Transparency"];
 const KEEP_KEY = "budpilot.keep"; // "Keep my noise setting" (on unless the user turns it off)
 const CORRECTIONS_KEY = "budpilot.corrections";
@@ -139,6 +143,8 @@ export function useEarbuds() {
   const pausedUntil = useRef(0);
   const ownChangeUntil = useRef(0);
   const poweredAt = useRef(0); // when an earbud last powered up (Shono connected, or one left/entered the case)
+  const putBacks = useRef({ since: 0, count: 0 }); // put-backs since that power-up (see MAX_PUT_BACKS)
+  const soundArrivedAt = useRef(0); // when the earbuds' sound last arrived on this phone
   const lastBattery = useRef<EarbudsState["battery"]>(undefined);
   const lastAnc = useRef<number>(undefined); // the noise mode last reported: tells ANC switching on from a strength change
 
@@ -226,6 +232,13 @@ export function useEarbuds() {
         pausedUntil.current = now + BACKOFF_MS; // e.g. out of your ears; try again later
         return s;
       }
+      const fights = putBacks.current;
+      if (fights.since !== poweredAt.current) {
+        fights.since = poweredAt.current;
+        fights.count = 0;
+      }
+      if (fights.count >= MAX_PUT_BACKS) return s; // stepped back until the next power-up (see MAX_PUT_BACKS)
+      if (++fights.count === MAX_PUT_BACKS) log(`put back ${MAX_PUT_BACKS} times since the earbuds powered up: the last try until they go in the case or reconnect`);
       lastRestore.current = now;
       void putBack(e, p, s.anc, now).catch((err) => setError(message(err)));
       return s;
@@ -362,8 +375,10 @@ export function useEarbuds() {
         if (auto) {
           if (wanted.current) setStatus("reconnecting"); // a Disconnect meanwhile stays a Disconnect
           if (Platform.OS === "android") {
-            const wait = retryWait(fails.current++);
-            notBefore.current = Date.now() + wait;
+            const wait = nextTryWait(fails.current++, soundHere.current, Date.now() - soundArrivedAt.current);
+            // a little early: Android's timer can fire a few ms before Date.now() reaches the mark, and the retry below
+            // then skipped itself, leaving the next try to the 5 s tick
+            notBefore.current = Date.now() + wait - 100;
             // the earbuds play on this phone, so they're on and near: try again (the earbuds' Bluetooth LE side can take
             // a few seconds longer than their sound after leaving the case). Not on Windows: a scan there needs the
             // user gesture the shell's own tick carries
@@ -403,8 +418,10 @@ export function useEarbuds() {
   // at once instead of waiting for the next try.
   // (also once a connection finishes after the sound has left; not one the user made with Connect)
   useEffect(() => {
+    const arrived = pcLinked === true && soundHere.current !== true; // just now, not a re-run for a status change
     soundHere.current = pcLinked;
     if (pcLinked === true) {
+      if (arrived) soundArrivedAt.current = Date.now();
       fails.current = 0; // their sound just arrived: they're on and near, so try now and quickly again
       notBefore.current = 0;
       if (wanted.current && !paused.current && !buds.current && !connecting.current) void connect({ auto: true });

@@ -18,6 +18,7 @@ import { DeviceCard, Leave, NoiseCard, type TourRefs, useLeaving, Welcome } from
 import { FnGlyph } from "./icons";
 import { Card, CardHead, GearButton, Mark, Press, Rise, Seg, Switch, tick, Txt } from "./kit";
 import { LatencyCheck } from "./latency";
+import { Masonry } from "./masonry";
 
 import { AutoGamesRow, EARS, EqPage, GameEqPicker, notConnectedText, TouchFacts, Turbo, useKeyPicker, WearRow } from "./pages";
 
@@ -93,14 +94,14 @@ function GameCard({ b, fill }: { b: BudPilot; fill?: boolean }) {
 
 /** Touch: Left or Right, then what each gesture does on that earbud, a full-width row each (the gesture on the left,
  * its action on the right); tapping one opens its actions beside it (saved on the earbuds). Reads the same in any
- * width. Then press and hold, calls, and wear detection. `fill`: the rows spread over the height the card is given. */
-function TouchCard({ b, tablet, fill }: { b: BudPilot; tablet: boolean; fill?: boolean }) {
+ * width. Then press and hold, calls, and wear detection. */
+function TouchCard({ b, tablet }: { b: BudPilot; tablet: boolean }) {
   const c = useColors();
   const k = useKeyPicker(b, tablet);
   const [ear, setEar] = useState(1);
   const side = EARS[ear - 1];
   return (
-    <Card style={fill && s.grow}>
+    <Card>
       {k.sheet}
       <View style={s.touchHead}>
         <Txt v="head" accessibilityRole="header" style={s.grow}>
@@ -110,7 +111,7 @@ function TouchCard({ b, tablet, fill }: { b: BudPilot; tablet: boolean; fill?: b
           <Seg label="Earbud" small options={EARS.map((e) => ({ value: e.ear, label: e.label }))} value={ear} onChange={setEar} />
         </View>
       </View>
-      <View style={[s.keyRows, fill && s.spread]}>
+      <View style={s.keyRows}>
         {k.tapCounts.map((taps) => {
           const fn = k.fnOf(ear, taps);
           const saving = k.isSaving(ear, taps);
@@ -143,19 +144,19 @@ function TouchCard({ b, tablet, fill }: { b: BudPilot; tablet: boolean; fill?: b
   );
 }
 
-/** The Dashboard. Sideways, three columns (two under 1100 wide): the earbuds and Find; noise and the EQ (drag the
- * curve; Save and a ⋯ menu in its heading); Game and Touch. It scrolls. Upright: the phone's Home: noise and Game side
- * by side, then the EQ, Touch and Find across. `width`: the board's. */
+/** The Dashboard. Sideways, three columns (two under 1100 wide), the cards shared out by height (masonry.tsx): the
+ * earbuds, noise, the EQ (drag the curve; Save and a ⋯ menu in its heading), Game, Touch and Find. It scrolls.
+ * Upright: the phone's Home: noise and Game side by side, then the EQ, Touch and Find across. `width`: the board's. */
 export function DashboardBoard({ b, sideways, width, refs, tablet }: { b: BudPilot; sideways: boolean; width: number; refs?: TourRefs; tablet: boolean }) {
   const on = live(b);
   // upright, the controls fade out in place when the earbuds go, then make room (as on a phone's Home)
   const { shown, leaving } = useLeaving(on);
-  // each card sits in a View the tour can find (collapsable: kept as a real view, so it can be measured)
-  // sideways, each column ends with the others: the earbuds card, the EQ card and the touch list take up what their
-  // column is short of the tallest (the earbuds centre in it, the curve grows, the gestures spread)
+  // each card sits in a View the tour can find (collapsable: kept as a real view, so it can be measured). Sideways each
+  // is as tall as what it holds: stretched to end their columns together, the earbuds card was mostly empty space
+  // around the photos, and the curve's size followed the touch list's (the user: "it doesn't look good")
   const device = (
-    <View key="device" ref={refs?.device} collapsable={false} style={sideways && s.grow}>
-      <DeviceCard b={b} photos={1.15} fill={sideways} holding={!sideways && leaving} />
+    <View key="device" ref={refs?.device} collapsable={false}>
+      <DeviceCard b={b} photos={1.15} holding={!sideways && leaving} />
     </View>
   );
   // sideways a card turns into its "Waiting" placeholder at once (which fades in); upright it's held while it fades
@@ -166,8 +167,8 @@ export function DashboardBoard({ b, sideways, width, refs, tablet }: { b: BudPil
     </View>
   );
   const eq = (
-    <View key="eq" ref={refs?.eq} collapsable={false} style={sideways && s.grow}>
-      {controls ? <EqPage b={b} ui={{ tablet }} one fill={sideways} /> : <Rest b={b} title="Equalizer" />}
+    <View key="eq" ref={refs?.eq} collapsable={false}>
+      {controls ? <EqPage b={b} ui={{ tablet }} one /> : <Rest b={b} title="Equalizer" />}
     </View>
   );
   const game = (
@@ -175,24 +176,19 @@ export function DashboardBoard({ b, sideways, width, refs, tablet }: { b: BudPil
       {controls ? <GameCard b={b} fill={!sideways} /> : <Rest b={b} title="Game mode" />}
     </View>
   );
-  const touch = (touchFill: boolean) => (
-    <View key="touch" ref={refs?.touch} collapsable={false} style={touchFill && s.grow}>
-      {controls ? <TouchCard b={b} tablet={tablet} fill={touchFill} /> : <Rest b={b} title="Touch controls" />}
+  const touch = (
+    <View key="touch" ref={refs?.touch} collapsable={false}>
+      {controls ? <TouchCard b={b} tablet={tablet} /> : <Rest b={b} title="Touch controls" />}
     </View>
   );
   const find = <FindPage key="find" b={b} wide={!sideways} />;
 
   if (sideways) {
-    // two columns (a small tablet): about the same length, so neither leaves a long empty stretch
-    const cols = width >= 1100 ? [[device, find], [noise, eq], [game, touch(true)]] : [[device, noise, find], [eq, game, touch(false)]];
+    // in reading order: the first ones start the columns (the earbuds top left), the rest fill the shortest
+    const bricks = [device, noise, eq, game, touch, find].map((node) => ({ key: String(node.key), node }));
     return (
-      <View ref={refs?.stack} collapsable={false} style={s.row}>
-        {cols.map((col, i) => (
-          <View key={i} style={[s.grow, s.col]}>
-            {col}
-          </View>
-        ))}
-      </View>
+      // shared out again when the earbuds come or go: most cards change size then
+      <Masonry viewRef={refs?.stack} bricks={bricks} columns={width >= 1100 ? 3 : 2} width={width} gap={GAP} regroup={controls ? "on" : "off"} />
     );
   }
   // upright: as on a phone, the controls show while connected, Find either way. Noise and Game side by side; the EQ,
@@ -210,7 +206,7 @@ export function DashboardBoard({ b, sideways, width, refs, tablet }: { b: BudPil
               {game}
             </View>
             {eq}
-            {touch(false)}
+            {touch}
           </View>
         </Leave>
       )}
@@ -298,7 +294,6 @@ const s = StyleSheet.create({
   touchHead: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 28 },
   earSeg: { width: 172 },
   keyRows: { gap: 8 },
-  spread: { flex: 1, justifyContent: "space-evenly" },
   keyRow: { flexDirection: "row", alignItems: "center", gap: 10, minHeight: 52, paddingHorizontal: 14, borderRadius: 14 },
   gesture: { flex: 1, flexDirection: "row", alignItems: "center", gap: 10, minWidth: 0 },
   action: { fontSize: 14.5, flexShrink: 1, maxWidth: "62%" },

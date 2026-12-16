@@ -1,39 +1,20 @@
 import { memo, useId, useRef, useState } from "react";
 import { type GestureResponderEvent, Platform, StyleSheet, View } from "react-native";
-import Svg, { Circle, Defs, G, Line, LinearGradient, Path, Stop, Text as SvgText } from "react-native-svg";
+import Svg, { Circle, Defs, G, LinearGradient, Path, Stop } from "react-native-svg";
 
-import { type Colors, F, useColors } from "@/theme";
+import { type Colors, useColors } from "@/theme";
 import { smoothPath } from "@/utils/eq-path";
 
-type Props = {
-  bands: string[];
-  gains: number[];
-  /** dB either side of 0 */
-  max: number;
-  /** a preset is playing: the curve (your Custom) shows faded */
-  faded: boolean;
-  /** shown, not edited (the built-in Game EQ) */
-  readOnly?: boolean;
-  /** once per gesture or key press, when the curve should be sent */
-  onCommit: (gains: number[]) => void;
-  /** each dB a drag moves a point (the phone's haptic tick) */
-  onStep?: () => void;
-  /** a point was touched: the phone's stepper then adjusts that band */
-  onPick?: (band: number) => void;
-  /** phones: drawn at this height and its real width, so labels and points keep their size (otherwise the 600 × 240
-   * drawing scales to fit, as in the Windows app) */
-  height?: number;
-};
+import { B, type EqCurveProps, Grid, PointLabel, pointRadius, signed, T } from "./eq-chart";
 
-const T = 24;
-const B = 36; // room for the band labels
+type Props = EqCurveProps;
+
 // a finger moves the point it picked by as much as the finger moves, so grabbing a point a little off doesn't change it
 // and a tap only picks it; a mouse puts the point where you click (Windows)
 const RELATIVE = Platform.OS !== "web";
 
-const signed = (g: number) => (g > 0 ? `+${g}` : g < 0 ? `−${-g}` : "0"); // a real minus sign
-
-/** The Custom EQ as one curve: drag a point, or focus the chart and use the arrow keys. */
+/** The Custom EQ as one curve: drag a point, or focus the chart and use the arrow keys. Windows (a mouse); phones and
+ * tablets use eq-curve.native.tsx, whose drag runs on the UI thread. */
 export function EqCurve({
   bands,
   gains,
@@ -206,53 +187,14 @@ export function EqCurve({
   );
 }
 
-/** The chart's fixed parts: the 0 and ±max lines, a line per band, and every label. Memoised, so a drag step leaves
- * them alone (they were most of what each step re-rendered). */
-const Grid = memo(function Grid({ W, H, L, R, IN, max, bands, c }: { W: number; H: number; L: number; R: number; IN: number; max: number; bands: string[]; c: Colors }) {
-  const x = (i: number) => L + IN + (i * (W - L - R - 2 * IN)) / (bands.length - 1);
-  const y = (g: number) => T + ((max - g) * (H - T - B)) / (2 * max);
-  return (
-    <G>
-      {[-max, 0, max].map((g) => (
-        <G key={g}>
-          <Line x1={L} x2={W - R} y1={y(g)} y2={y(g)} stroke={g === 0 ? c.ink2 : c.hair} strokeWidth={1} strokeDasharray={g === 0 ? "3 4" : undefined} />
-          <SvgText x={L - 8} y={y(g) + 4} textAnchor="end" fontFamily={F.regular} fontSize={11} fill={c.ink2}>
-            {signed(g)}
-          </SvgText>
-        </G>
-      ))}
-      {bands.map((name, i) => (
-        <G key={name}>
-          <Line x1={x(i)} x2={x(i)} y1={T} y2={H - B} stroke={c.hair} strokeWidth={1} />
-          <SvgText x={x(i)} y={H - 12} textAnchor="middle" fontFamily={F.regular} fontSize={11} fill={c.ink2}>
-            {name}
-          </SvgText>
-        </G>
-      ))}
-    </G>
-  );
-});
-
 /** One band's point and its value. Memoised: a drag step re-renders only the point that moved. `on`: in the finger
  * (bigger, filled); `ring`: picked (the stepper's band, or the keyboard's). */
 const Point = memo(function Point({ px, py, g, on, ring, phone, floor, c }: { px: number; py: number; g: number; on: boolean; ring: boolean; phone: boolean; floor: number; c: Colors }) {
-  const r = on ? 11 : phone ? 9 : 8;
+  const r = pointRadius(on, phone);
   return (
     <G>
       <Circle cx={px} cy={py} r={r} fill={on ? c.signal : c.surface} stroke={on ? c.surface : c.signal} strokeWidth={on ? 3 : ring ? 4 : 2.5} />
-      {(g !== 0 || on) && (
-        <SvgText
-          x={px}
-          // a cut's label goes below its point, clear of the 0 line; near the bottom it goes above, clear of the band names
-          y={g < 0 && py + 18 <= floor ? py + r + 16 : py - r - 6}
-          textAnchor="middle"
-          fontFamily={F.semibold}
-          fontSize={on ? 13 : 11}
-          fill={on ? c.signalInk : c.ink}
-        >
-          {signed(g)}
-        </SvgText>
-      )}
+      <PointLabel px={px} py={py} g={g} on={on} r={r} floor={floor} c={c} />
     </G>
   );
 });

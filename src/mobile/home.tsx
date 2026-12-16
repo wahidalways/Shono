@@ -94,9 +94,9 @@ function Bud({ label, level, photo, tall, live, order, k = 1 }: { label: string;
 }
 
 /** Name (with its maker's logo), connection, and the three batteries. Not connected, it says what to do. `photos`: how
- * big the photos are (a tablet's earbuds tile shows them larger); `fill`: the card fills its tile, the earbuds centred.
+ * big the photos are (a tablet's earbuds tile shows them larger).
  * `holding`: the earbuds just went, and the batteries stay a moment while the cards under it fade out (HomeCards). */
-export function DeviceCard({ b, photos = 1, fill, holding }: { b: BudPilot; photos?: number; fill?: boolean; holding?: boolean }) {
+export function DeviceCard({ b, photos = 1, holding }: { b: BudPilot; photos?: number; holding?: boolean }) {
   const c = useColors();
   const live = b.status === "connected" && !!b.state;
   const buds = live || (!!holding && !!b.state);
@@ -107,7 +107,7 @@ export function DeviceCard({ b, photos = 1, fill, holding }: { b: BudPilot; phot
   const looking = b.status === "connecting" || (b.status === "reconnecting" && b.pcLinked !== false);
   const status = live ? (b.busy ? "Sending…" : "Connected") : b.status === "connecting" ? "Connecting…" : looking ? "Looking…" : b.status === "reconnecting" ? "Waiting" : "Not connected";
   return (
-    <Card style={fill && s.fill}>
+    <Card>
       {/* the name, and the connection as a small pill at the right (no light on this card: the user) */}
       <View style={s.deviceHead}>
         <View style={[s.inline, s.shrink]}>
@@ -125,14 +125,14 @@ export function DeviceCard({ b, photos = 1, fill, holding }: { b: BudPilot; phot
         </View>
       </View>
       {buds ? (
-        <View style={[s.buds, fill && s.budsFill]}>
+        <View style={s.buds}>
           <Bud label="Left" level={bat?.left ?? null} photo={PHOTOS.left} live order={0} k={photos} />
           <Bud label="Case" level={bat?.case ?? null} photo={PHOTOS.case} live tall order={1} k={photos} />
           <Bud label="Right" level={bat?.right ?? null} photo={PHOTOS.right} live order={2} k={photos} />
         </View>
       ) : (
         // fades in where the batteries were, rather than replacing them in one frame
-        <Animated.View entering={FadeIn.duration(220)} style={fill && s.budsFill}>
+        <Animated.View entering={FadeIn.duration(220)}>
           <Radar looking={looking} k={photos} />
         </Animated.View>
       )}
@@ -541,7 +541,6 @@ const s = StyleSheet.create({
   row: { flexDirection: "row", alignItems: "center", gap: 12 },
   dot: { width: 7, height: 7, borderRadius: 4 },
   buds: { flexDirection: "row", alignItems: "flex-end", gap: 6, paddingTop: 2 },
-  budsFill: { flex: 1, alignItems: "center" },
   footer: { flexDirection: "row", alignItems: "center", gap: 10, paddingTop: 12, borderTopWidth: StyleSheet.hairlineWidth },
   fill: { flex: 1 },
   spread: { justifyContent: "space-between" },

@@ -48,10 +48,14 @@ export function useAppActive() {
 // a loop plays this many runs, then rests (even, so a back-and-forth one ends where it started): an endless one redrew
 // the card and the blur over it on every frame for as long as the earbuds charged on screen, and warmed the phone
 const RUNS = 6;
+// and plays again on coming back (Home shown again, Shono back in front) only once this long has passed: flicking
+// between tabs replayed every loop each time, and each run redrew the card
+const REPLAY_MS = 60_000;
+const played = new Map<string, number>(); // loop → when it last started
 
 /** A value that loops while `on` (0 → 1, `ms` each way; `back`: and back down) for RUNS runs, and rests at `rest`
- * otherwise. It plays again each time `on` comes back (Home shown again, Shono back in front). */
-function useLoop(on: boolean, ms: number, back: boolean, rest: number) {
+ * otherwise. It plays again when `on` comes back, at most once every REPLAY_MS (`key` names the loop). */
+function useLoop(key: string, on: boolean, ms: number, back: boolean, rest: number) {
   const v = useSharedValue(rest);
   useEffect(() => {
     if (!on) {
@@ -59,9 +63,12 @@ function useLoop(on: boolean, ms: number, back: boolean, rest: number) {
       v.set(withTiming(rest, { duration: 200 }));
       return;
     }
+    const now = Date.now();
+    if (now - (played.get(key) ?? -Infinity) < REPLAY_MS) return;
+    played.set(key, now);
     v.set(0);
     v.set(withRepeat(withTiming(1, { duration: ms, easing: back ? Easing.inOut(Easing.sin) : Easing.linear }), RUNS, back)); // the flow's light ends past the bar's edge
-  }, [on, ms, back, rest, v]);
+  }, [key, on, ms, back, rest, v]);
   return v;
 }
 
@@ -103,9 +110,9 @@ export function BatteryLevel({ kind, live, percent, charging, order }: { kind: B
     },
   );
 
-  const flow = useLoop(alive && live && charging, 2400, false, 0);
-  const breathe = useLoop(alive && live && !charging && percent <= 20, 1300, true, 0);
-  const blink = useLoop(alive && live && charging, 700, true, 0);
+  const flow = useLoop(`flow${order}`, alive && live && charging, 2400, false, 0);
+  const breathe = useLoop(`breathe${order}`, alive && live && !charging && percent <= 20, 1300, true, 0);
+  const blink = useLoop(`blink${order}`, alive && live && charging, 700, true, 0);
 
   return (
     <>

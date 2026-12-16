@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { BG_READ_MS, holdsWhenSoundLeaves, READ_MS, readEvery, retryWait } from "./connection.ts";
+import { BG_READ_MS, holdsWhenSoundLeaves, nextTryWait, QUICK_RETRY_MS, QUICK_WINDOW_MS, READ_MS, readEvery, retryWait } from "./connection.ts";
 
 test("reads come every 30 s in the background, but every 3 s once one went unanswered", () => {
   assert.equal(readEvery(false, 0), READ_MS);
@@ -20,4 +20,11 @@ test("only a Connect made while the sound is elsewhere keeps the link when the s
   assert.equal(holdsWhenSoundLeaves(false, true), false); // the first run's Connect, with the earbuds playing here
   assert.equal(holdsWhenSoundLeaves(false, undefined), false); // not known yet (no Bluetooth access before the first run)
   assert.equal(holdsWhenSoundLeaves(true, false), false); // Shono's own tries always follow the sound
+});
+
+test("just after their sound arrives, tries come quickly; later, or with the sound elsewhere, they slow down", () => {
+  assert.equal(nextTryWait(3, true, 2000), QUICK_RETRY_MS);
+  assert.equal(nextTryWait(3, true, QUICK_WINDOW_MS + 1), retryWait(3));
+  assert.equal(nextTryWait(3, undefined, 2000), retryWait(3)); // not known to be here: no quick tries
+  assert.equal(nextTryWait(0, false, 0), retryWait(0));
 });

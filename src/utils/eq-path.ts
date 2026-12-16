@@ -1,6 +1,7 @@
 /** A smooth line through the points that never overshoots between them (monotone cubic, Fritsch–Carlson), as an SVG
  * path of cubic Béziers. A plain spline dips below a flat 0 next to a raised band, showing a cut that isn't there. */
 export function smoothPath(pts: [number, number][]): string {
+  "worklet"; // the phone's chart redraws it on the UI thread, every frame of a drag
   const n = pts.length;
   if (n < 2) return n ? `M ${pts[0][0]} ${pts[0][1]}` : "";
   const dx = pts.slice(1).map(([x], i) => x - pts[i][0]);
