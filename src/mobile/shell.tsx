@@ -14,6 +14,7 @@ import Animated, {
   FadeIn,
   interpolate,
   type SharedValue,
+  useAnimatedReaction,
   useAnimatedScrollHandler,
   useAnimatedStyle,
   useReducedMotion,
@@ -22,6 +23,7 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { scheduleOnRN } from "react-native-worklets";
 
 import { type BudPilot, modeName, useBudPilot } from "@/screens/home/use-bud-pilot";
 import { F, KeepColors, useColors, useTheme } from "@/theme";
@@ -30,6 +32,7 @@ import { later } from "@/utils/later";
 import { loadPref, savePref } from "@/utils/prefs";
 
 import { CaseGlyph } from "./art";
+import { useAppActive } from "./battery";
 import { askBackgroundUnrestricted, backgroundUnrestricted } from "../../modules/shono-keeper";
 import { FindPage } from "./find";
 import { DashboardBoard, EDGE, SidePanel, TabletBar } from "./dashboard";
@@ -42,6 +45,7 @@ import { Onboarding, type Rect, Tour, type TourStop } from "./onboarding";
 import { Button, GearButton, Mark, Press, TAGLINE, tick, Txt } from "./kit";
 import { AppContent, EqPage, GamePage, SoundPage, TouchPage } from "./pages";
 import { Sheet, Toast } from "./sheet";
+import { turnTabletsWithoutKeeper } from "./turn-tablets";
 import { UpdateSheet, useDailyUpdateCheck } from "./update";
 
 type ViewNode = ComponentRef<typeof View>;
@@ -92,15 +96,30 @@ function useAutoConnect(on: boolean) {
     if (!on) return;
     const auto = () => (globalThis as { __budpilotAutoConnect?: () => void }).__budpilotAutoConnect?.();
     let cancel = () => {};
+    let quiet = 0; // ticks in a row in the background
     const tick = () => {
       auto();
-      cancel = later(tick, 5000);
+      // every 5 s on screen. In the background the earbuds' sound arriving connects at once (use-earbuds), so this is
+      // only a safety net: 10, 20, 40 s, then once a minute, instead of waking Shono 720 times an hour
+      quiet = AppState.currentState === "active" ? 0 : quiet + 1;
+      cancel = later(tick, quiet ? Math.min(60_000, 5000 * 2 ** quiet) : 5000);
     };
     tick();
-    return () => cancel();
+    // back in front: try now, then every 5 s again
+    const sub = AppState.addEventListener("change", (st) => {
+      if (st !== "active" || !quiet) return;
+      cancel();
+      tick();
+    });
+    return () => {
+      cancel();
+      sub.remove();
+    };
   }, [on]);
 }
 
+
+turnTabletsWithoutKeeper(); // Expo Go: tablets turn too (turn-tablets.ts)
 
 const ONBOARDED_KEY = "budpilot.onboarded";
 const LIMITS_KEY = "budpilot.offeredUnlimited"; // "Run without limits" was offered once
@@ -265,6 +284,14 @@ function TopBar({
   const left = (home ? 58 : 20) + inset; // where the large title starts: the page's text edge, or after Home's mark
   const w = useSharedValue(0); // the large title's width, for centring it
   const fill = useAnimatedStyle(() => ({ opacity: interpolate(y.get(), [4, 22], [0, 1], "clamp") }));
+  // the bar's blur only once it can be seen: see-through at the top of a page, it still re-blurred every frame
+  const [scrolled, setScrolled] = useState(false);
+  useAnimatedReaction(
+    () => y.get() > 4,
+    (now, before) => {
+      if (now !== before) scheduleOnRN(setScrolled, now);
+    },
+  );
   // Home's name sits a little above the middle line, its tagline under it, the pair centred on the mark; collapsing, the
   // name settles back onto the middle line
   const lift = home ? HOME_LIFT : 0;
@@ -285,7 +312,7 @@ function TopBar({
   return (
     <View pointerEvents="box-none" style={[s.bar, { height: insets.top + BAR, paddingTop: insets.top, paddingRight: 18 + inset /* mirrors the mark */ }]}>
       <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, fill]}>
-        <FrostBar target={target} style={StyleSheet.absoluteFill} />
+        <FrostBar target={target} blur={scrolled} style={StyleSheet.absoluteFill} />
       </Animated.View>
       {back ? (
         <>
@@ -360,7 +387,9 @@ function TabBar({
   const rest = c.dark ? "rgba(236, 238, 243, 0.74)" : "rgba(21, 24, 32, 0.74)"; // the other tabs: ink, a step back
   return (
     <View ref={navRef} collapsable={false} accessibilityRole="tablist" style={[s.tabbar, { paddingBottom: insets.bottom + 10 }]}>
-      <Glass target={target} radius={0} flat fill={c.dark ? "rgba(16, 17, 20, 0.88)" : "rgba(252, 252, 254, 0.86)"} style={StyleSheet.absoluteFill} />
+      {/* the fill alone: under it the blur showed through only ~12%, yet re-blurred the whole app on every frame that
+          moved. Solid: without the blur even 5% let the page's text show through sharp */}
+      <Glass target={target} radius={0} flat still fill={c.dark ? "rgb(16, 17, 20)" : "rgb(252, 252, 254)"} style={StyleSheet.absoluteFill} />
       <View pointerEvents="none" style={[s.rim, { backgroundColor: c.dark ? "rgba(255, 255, 255, 0.1)" : "rgba(20, 30, 50, 0.1)" }]} />
       <View style={s.tabs}>
         {tabs.map(([k, label]) => {
@@ -471,6 +500,9 @@ export function MobileApp() {
   const putBack = usePutBackNote(b);
   const note = msg && (!putBack || msg.at > putBack.at) ? msg : putBack;
   const reduce = useReducedMotion();
+  // in the background the screen keeps its last picture: the earbuds' news still reaches Shono (above), but nothing
+  // redraws for a screen no one sees; it catches up the moment Shono is back in front
+  const appActive = useAppActive();
 
   // the tour: where each card is (scrolled into view first), on whichever layout is showing
   const homeRefs = useTourRefs(); // the phone's Home, or the tablet's Dashboard
@@ -596,6 +628,7 @@ export function MobileApp() {
     <Ground>
       <SystemBars />
       <GroundTarget ref={glassTarget}>
+        <Still active={appActive}>
         {/* no colours around the pages: each page takes its own (see ThemeProvider's `scoped`) */}
         <KeepColors>
           <Backdrop shift={sideways ? 0 : iCur} />
@@ -635,7 +668,9 @@ export function MobileApp() {
             </Page>
           ))
         )}
+        </Still>
       </GroundTarget>
+      <Still active={appActive}>
       <KeepColors>
       {sideways ? (
         <SidePanel open={panel} title={TITLES.app} lede={LEDES.app} onClose={() => setPanel(false)} target={glassTarget}>
@@ -680,6 +715,7 @@ export function MobileApp() {
           another device), so the logo doesn't hold the full 1.3 s for nothing */}
       {launching && <Launch ready={!onboarded || b.status === "connected" || b.pcLinked === false} onGone={launched} />}
       </KeepColors>
+      </Still>
     </Ground>
   );
 }

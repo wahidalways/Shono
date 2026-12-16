@@ -91,7 +91,16 @@ export async function bluetoothState(): Promise<BluetoothState> {
 /** Calls back whenever Bluetooth is switched on or off; returns the unsubscribe. */
 export async function watchBluetooth(cb: (s: BluetoothState) => void): Promise<() => void> {
   if (NO_BLUETOOTH || Platform.OS !== "android") return () => {};
-  const sub = (await startBle()).onDidUpdateState((e) => cb(stateOf(e.state)));
+  // The library sends this event on every checkState() too, not only on a real switch. A listener that asks for the
+  // state again (the Bluetooth gate does) then looped forever: ~150 checks a second, over a whole CPU core, day and
+  // night, which warmed the phone and held up Shono's timers and Bluetooth news. So only a real change calls back.
+  let last: BluetoothState | undefined;
+  const sub = (await startBle()).onDidUpdateState((e) => {
+    const s = stateOf(e.state);
+    if (s === last) return;
+    last = s;
+    cb(s);
+  });
   return () => sub.remove();
 }
 /** Android's own "turn on Bluetooth" dialog; true once it's on. */

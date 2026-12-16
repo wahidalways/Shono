@@ -19,7 +19,6 @@ import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
-import android.content.res.Resources
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
@@ -27,6 +26,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
+import android.util.DisplayMetrics
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -35,12 +35,27 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /** Phones stay upright (app.json); tablets turn with the device, so held sideways they get the Dashboard instead of an
- * upright strip with bars on both sides (Android letterboxes upright-only apps on big screens). The display's own
- * smallest width, not the window's: a letterboxed window is narrower than 600 dp even on a tablet. */
+ * upright strip with bars on both sides (Android letterboxes upright-only apps on big screens). */
 private fun turnOnTablets(activity: Activity) {
-  val tablet = Resources.getSystem().configuration.smallestScreenWidthDp >= 600 // the app's own phone/tablet line (shell.tsx)
+  val tablet = displayShortSideDp(activity) >= 600 // the app's own phone/tablet line (shell.tsx)
   val wanted = if (tablet) ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
   activity.runOnUiThread { if (activity.requestedOrientation != wanted) activity.requestedOrientation = wanted }
+}
+
+/** The display's short side in dp: the whole screen's, not the window's or the app's. Shono started on a tablet held
+ * sideways is letterboxed into an upright strip 577 dp wide (Xiaomi Pad 6), and the app's configuration follows that
+ * window, Resources.getSystem() included, so asking it saw a phone and kept the strip for good. The window's largest
+ * possible bounds are the whole display, letterboxed or not. */
+private fun displayShortSideDp(activity: Activity): Float {
+  val density = activity.resources.displayMetrics.density
+  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+    val bounds = activity.windowManager.maximumWindowMetrics.bounds
+    return minOf(bounds.width(), bounds.height()) / density
+  }
+  val real = DisplayMetrics()
+  @Suppress("DEPRECATION")
+  activity.windowManager.defaultDisplay.getRealMetrics(real)
+  return minOf(real.widthPixels, real.heightPixels) / density
 }
 
 /**
@@ -92,6 +107,7 @@ class ShonoKeeperModule : Module() {
       current = this@ShonoKeeperModule
       watchSound()
       watchVolume()
+      appContext.currentActivity?.let(::turnOnTablets) // a cold start: don't wait for the next time Shono comes to the front
     }
     OnDestroy {
       if (current === this@ShonoKeeperModule) current = null

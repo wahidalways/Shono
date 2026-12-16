@@ -6,6 +6,8 @@ import "expo-sqlite/localStorage/install"; // saved settings: the same budpilot.
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useFonts } from "expo-font";
 import * as SplashScreen from "expo-splash-screen";
+import { StyleSheet } from "react-native";
+import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import { MobileApp } from "@/mobile/shell";
@@ -36,12 +38,17 @@ export default function App() {
   const [loaded, failed] = useFonts(Ionicons.font);
   if (!loaded && !failed) return null; // bundled, so this is a moment
   return (
-    <SafeAreaProvider>
-      <ThemeProvider scoped>
-        <KeepTopClear>
-          <MobileApp />
-        </KeepTopClear>
-      </ThemeProvider>
-    </SafeAreaProvider>
+    // the EQ curve's drag runs on the UI thread (screens/home/eq-curve.native.tsx); its gestures need this root
+    <GestureHandlerRootView style={s.root}>
+      <SafeAreaProvider>
+        <ThemeProvider scoped>
+          <KeepTopClear>
+            <MobileApp />
+          </KeepTopClear>
+        </ThemeProvider>
+      </SafeAreaProvider>
+    </GestureHandlerRootView>
   );
 }
+
+const s = StyleSheet.create({ root: { flex: 1 } });
