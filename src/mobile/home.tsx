@@ -18,7 +18,8 @@ import { loadPref, savePref } from "@/utils/prefs";
 
 import Ionicons from "@expo/vector-icons/Ionicons";
 
-import { brandOf, PHOTOS } from "./art";
+import { brandOf, DevicePic, type DevicePart } from "./art";
+import { openEarbudsPicker } from "./earbuds-picker";
 import { BatteryLevel, useAppActive } from "./battery";
 import { FindCard, Ring } from "./find";
 import { NoiseGlyph } from "./icons";
@@ -71,7 +72,7 @@ export function Welcome({ b, compact }: { b: BudPilot; compact?: boolean }) {
 
 /** One battery: photo over a soft shadow, the name (and a bolt while charging), then the percent and its bar in the
  * style picked in App settings (battery.tsx). The photos stay still (the user: the earbuds and case never move). */
-function Bud({ label, level, photo, tall, live, order, k = 1 }: { label: string; level: Battery; photo: number; tall?: boolean; live: boolean; order: number; k?: number }) {
+function Bud({ label, level, name, part, tall, live, order, k = 1 }: { label: string; level: Battery; name: string; part: DevicePart; tall?: boolean; live: boolean; order: number; k?: number }) {
   const c = useColors();
   const { look } = useTheme();
   const on = live && !!level;
@@ -80,7 +81,7 @@ function Bud({ label, level, photo, tall, live, order, k = 1 }: { label: string;
     <View style={s.bud} accessible accessibilityLabel={`${label} battery ${on ? `${pct} percent${level!.charging ? ", charging" : ""}` : "not available"}`}>
       <View style={[s.ph, { height: (tall ? 104 : 96) * k }]}>
         <View style={[s.shadow, { width: 46 * k, backgroundColor: c.dark ? "rgba(0,0,0,0.55)" : "rgba(16,24,40,0.14)", boxShadow: `0 0 10px 6px ${c.dark ? "rgba(0,0,0,0.55)" : "rgba(16,24,40,0.14)"}` }]} />
-        <Image source={photo} resizeMode="contain" style={[s.photo, { height: (tall ? 92 : 90) * k, opacity: live ? 1 : 0.32 }]} />
+        <DevicePic name={name} part={part} h={(tall ? 92 : 90) * k} opacity={live ? 1 : 0.32} />
       </View>
       <View style={s.inline}>
         <Txt v="small" muted>
@@ -115,6 +116,10 @@ export function DeviceCard({ b, photos = 1, holding }: { b: BudPilot; photos?: n
           <Txt v="name" numberOfLines={1} style={s.shrink}>
             {live ? model || b.state!.name : "Your earbuds"}
           </Txt>
+          {/* a dropdown: switch to another pair, or look for one */}
+          <Press accessibilityRole="button" accessibilityLabel="Choose earbuds" onPress={openEarbudsPicker} hitSlop={10} style={s.pickBtn}>
+            <Ionicons name="chevron-down" size={16} color={c.ink2} />
+          </Press>
         </View>
         <View style={[s.statusPill, { backgroundColor: c.well }]}>
           {/* a still dot, also while connecting: a spinner kept the blur over it redrawing for the whole try (up to ~24 s) */}
@@ -126,14 +131,14 @@ export function DeviceCard({ b, photos = 1, holding }: { b: BudPilot; photos?: n
       </View>
       {buds ? (
         <View style={s.buds}>
-          <Bud label="Left" level={bat?.left ?? null} photo={PHOTOS.left} live order={0} k={photos} />
-          <Bud label="Case" level={bat?.case ?? null} photo={PHOTOS.case} live tall order={1} k={photos} />
-          <Bud label="Right" level={bat?.right ?? null} photo={PHOTOS.right} live order={2} k={photos} />
+          <Bud label="Left" level={bat?.left ?? null} name={b.state?.name ?? ""} part="left" live order={0} k={photos} />
+          <Bud label="Case" level={bat?.case ?? null} name={b.state?.name ?? ""} part="case" live tall order={1} k={photos} />
+          <Bud label="Right" level={bat?.right ?? null} name={b.state?.name ?? ""} part="right" live order={2} k={photos} />
         </View>
       ) : (
         // fades in where the batteries were, rather than replacing them in one frame
         <Animated.View entering={FadeIn.duration(220)}>
-          <Radar looking={looking} k={photos} />
+          <Radar looking={looking} k={photos} name={b.earbuds.known[0]?.name} />
         </Animated.View>
       )}
       {!buds && (
@@ -160,7 +165,7 @@ export function DeviceCard({ b, photos = 1, holding }: { b: BudPilot; photos?: n
 /** The earbuds card while they aren't connected (the user's pick, "C · Radar"): the case, still, with rings spreading
  * from behind it while Shono looks for them: four spreads (~10 s), then still, since a look can last for hours with
  * the earbuds away. They play again when Home is shown again or Shono comes back to the front. */
-function Radar({ looking, k = 1 }: { looking: boolean; k?: number }) {
+function Radar({ looking, k = 1, name }: { looking: boolean; k?: number; name?: string }) {
   const c = useColors();
   const page = use(PageActive);
   const app = useAppActive();
@@ -170,7 +175,9 @@ function Radar({ looking, k = 1 }: { looking: boolean; k?: number }) {
       {[0, 800, 1600].map((delay) => (
         <Ring key={delay} on={on} delay={delay} color={c.signal} size={76 * k} reach={1.6} ms={2400} times={4} />
       ))}
-      <Image source={PHOTOS.case} resizeMode="contain" style={{ width: 92 * k, height: 92 * k, opacity: looking ? 1 : 0.55 }} />
+      <View style={{ width: 92 * k }}>
+        <DevicePic name={name} part="case" h={92 * k} opacity={looking ? 1 : 0.55} />
+      </View>
     </View>
   );
 }
@@ -407,6 +414,7 @@ function EqGameTiles({ b, onEdit, onGame, eqRef, gameRef }: { b: BudPilot; onEdi
   const g = b.game;
   return (
     <View style={s.tileRow}>
+      {b.has.eq && (
       <View ref={eqRef} collapsable={false} style={s.grow}>
         <Press accessibilityRole="button" accessibilityLabel={`Equalizer: ${name}, ${tag}. Open`} onPress={onEdit} scale={0.97} style={[s.tile, { backgroundColor: f.bg, borderColor: f.edge }]}>
           <View>
@@ -428,6 +436,8 @@ function EqGameTiles({ b, onEdit, onGame, eqRef, gameRef }: { b: BudPilot; onEdi
           </View>
         </Press>
       </View>
+      )}
+      {b.has.game && (
       <View ref={gameRef} collapsable={false} style={s.grow}>
         <Press
           accessibilityRole="button"
@@ -456,6 +466,7 @@ function EqGameTiles({ b, onEdit, onGame, eqRef, gameRef }: { b: BudPilot; onEdi
           </View>
         </Press>
       </View>
+      )}
     </View>
   );
 }
@@ -508,14 +519,18 @@ export function HomeCards({ b, onEdit, onFind, onGame, compact, refs }: { b: Bud
       {shown && b.state && (
         <Leave leaving={leaving}>
           <View style={s.stack}>
-            <Rise k={2}>
-              <View ref={refs?.noise} collapsable={false}>
-                <NoiseCard b={b} compact={compact} />
-              </View>
-            </Rise>
-            <Rise k={3}>
-              <EqGameTiles b={b} onEdit={onEdit} onGame={onGame} eqRef={refs?.eq} gameRef={refs?.game} />
-            </Rise>
+            {b.has.noise && (
+              <Rise k={2}>
+                <View ref={refs?.noise} collapsable={false}>
+                  <NoiseCard b={b} compact={compact} />
+                </View>
+              </Rise>
+            )}
+            {(b.has.eq || b.has.game) && (
+              <Rise k={3}>
+                <EqGameTiles b={b} onEdit={onEdit} onGame={onGame} eqRef={refs?.eq} gameRef={refs?.game} />
+              </Rise>
+            )}
           </View>
         </Leave>
       )}
@@ -545,6 +560,7 @@ const s = StyleSheet.create({
   fill: { flex: 1 },
   spread: { justifyContent: "space-between" },
   bud: { flex: 1, alignItems: "center" },
+  pickBtn: { width: 26, height: 26, borderRadius: 13, alignItems: "center", justifyContent: "center" },
   ph: { width: "100%", alignItems: "center", justifyContent: "flex-end", marginBottom: 8 },
   photo: { width: "100%" },
   // a soft oval under the photo, as if it stood on the card (a spread shadow: blur filters aren't on every Android)

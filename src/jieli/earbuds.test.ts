@@ -26,6 +26,7 @@ test("decodes real settings: name, batteries, work mode", () => {
       { ear: 2, taps: 3, fn: 3 },
     ],
     gameMode: false,
+    hasGameMode: true,
   });
 });
 

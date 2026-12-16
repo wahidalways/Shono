@@ -32,7 +32,7 @@ export function useJustCorrected(corrections: Correction[]) {
 /** The keep chip's words, [lead, strong, tail]: "Keeping Off", "Putting ANC back", or "Undid ANC 0.12 s" right after a
  * put-back (`loud`). Undefined when Shono isn't keeping a setting. */
 export function keepChipParts(b: BudPilot, just?: Correction) {
-  if (!b.keep || !b.noisePref) return undefined;
+  if (!b.keep || !b.noisePref || !b.has.noise) return undefined; // nothing to keep on earbuds without noise control
   const putting = b.putting;
   const text: [string, string, string] = putting
     ? ["Putting ", modeName(putting.to), " back"]

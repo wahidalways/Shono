@@ -4,6 +4,8 @@ import { ALLOWED_CUSTOM, BLOCKED_OPS, encodeFrame, FLAG_COMMAND, FLAG_WANTS_REPL
 
 /** A connected BLE link to the earbuds' AE01 (write) / AE02 (notify) characteristics. */
 export interface Transport {
+  /** The pair's control address (Android), to reach the same earbuds again; missing where it can't be known. */
+  id?: string;
   name: string;
   write(bytes: Uint8Array): Promise<void>;
   onData(cb: (bytes: Uint8Array) => void): void;

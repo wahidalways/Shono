@@ -1,12 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AppState, Platform } from "react-native";
 
-import { connectEarbuds, watchSoundHere } from "@/ble/connect";
+import { connectEarbuds, forgetEarbuds, knownEarbuds, markIncompatible, onKnownEarbudsChanged, rememberEarbuds, watchSoundHere } from "@/ble/connect";
 import { HOCO_EQ35 } from "@/devices/hoco-eq35";
 import { desktop } from "@/hooks/use-desktop";
 import type { Transport } from "@/jieli/client";
 import { Earbuds, type EarbudsState, noiseModeMask, storedAncLevel, withEq } from "@/jieli/earbuds";
 import { addCorrection, type Correction } from "@/utils/corrections";
+import type { FoundEarbuds, KnownEarbuds } from "@/utils/earbuds-list";
 import { holdsWhenSoundLeaves, nextTryWait, READ_MS, readEvery } from "@/utils/connection";
 import { atSwitchOn, byPressAndHold, cameOnAbove, caseChanged } from "@/utils/noise-switch";
 import { later, sleep } from "@/utils/later";
@@ -46,6 +47,8 @@ const KEEP_KEY = "budpilot.keep"; // "Keep my noise setting" (on unless the user
 const CORRECTIONS_KEY = "budpilot.corrections";
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+// the handshake went wrong in a way only a device that doesn't speak JieLi's protocol does (not a timeout)
+const notJieli = (e: unknown) => /did not pass|rejected the handshake|unexpected handshake/.test(message(e));
 /** A line in the Windows app's connection log (%APPDATA%\BudPilot\connection.log), to find out why links drop. */
 // Windows: connection.log through the shell; Android: Shono's log on the phone (App settings › Troubleshooting)
 const log = (line: string) => {
@@ -69,6 +72,21 @@ const drifted = (s: EarbudsState, p?: NoisePref) =>
 const allModes = (e: Earbuds) => noiseModeMask([0, 1, 2].filter((m) => !!e.state.ancGains[m]));
 
 const applyNoise = (e: Earbuds, p: NoisePref) => (p.mode === 1 ? e.setAnc(1, p.adaptive ? undefined : p.ncLevel) : e.setAnc(p.mode));
+
+/** The pairs Shono knows and the one it holds, and the user's ways to pick (mobile/earbuds-picker.tsx). */
+/** After "Not now" on the earbuds picker, how long Shono's own tries wait before asking again. */
+const ASK_AGAIN_MS = 60_000;
+
+export type EarbudsChoice = {
+  known: KnownEarbuds[];
+  linkedId?: string;
+  /** A scan found these and none plays here: waiting for the user's pick (`choose`; undefined: none). */
+  found?: FoundEarbuds[];
+  choose: (id?: string) => void;
+  switchTo: (id: string) => Promise<void>;
+  lookForOthers: () => Promise<void>;
+  forget: (id: string) => Promise<void>;
+};
 
 export function useEarbuds() {
   // the Windows app connects by itself from the start (its shell calls __budpilotAutoConnect), so it starts out waiting
@@ -116,14 +134,39 @@ export function useEarbuds() {
   // first try at launch spent ~16 s connecting and scanning for earbuds that were in the case
   const [soundChecked, setSoundChecked] = useState(Platform.OS !== "android");
   useEffect(() => desktop()?.onPcLink?.(setPcLinked), []);
+  // which pair plays on this phone (their control address), when Shono can tell: it follows that pair (below)
+  const [soundId, setSoundId] = useState<string>();
   useEffect(
     () =>
-      watchSoundHere((here) => {
+      watchSoundHere((here, id) => {
         setPcLinked(here);
+        setSoundId(id);
         setSoundChecked(true);
       }),
     [],
   );
+  // every pair Shono has talked to, newest first, and the one it's linked to now
+  const known = useSyncExternalStore(onKnownEarbudsChanged, knownEarbuds);
+  const [linkedId, setLinkedId] = useState<string>();
+  // a scan found several pairs and none plays here: the user picks (the sheet in mobile/earbuds-picker.tsx)
+  const [found, setFound] = useState<FoundEarbuds[]>();
+  const picked = useRef<(id?: string) => void>(undefined);
+  const pick = useCallback(
+    (list: FoundEarbuds[]) =>
+      new Promise<string | undefined>((resolve) => {
+        picked.current?.(undefined); // an older question nobody answered
+        picked.current = resolve;
+        setFound(list);
+      }),
+    [],
+  );
+  const declinedAt = useRef(0); // "Not now" on the picker: Shono's own tries don't ask again for a minute
+  const choose = useCallback((id?: string) => {
+    if (!id) declinedAt.current = Date.now();
+    setFound(undefined);
+    picked.current?.(id);
+    picked.current = undefined;
+  }, []);
   const soundHere = useRef(pcLinked);
   const noteFail = useCallback((err: unknown) => {
     const m = message(err);
@@ -255,6 +298,7 @@ export function useEarbuds() {
         link.current = undefined;
         poll.current?.();
         buds.current = undefined;
+        setLinkedId(undefined);
         manual.current = false; // the user's Connect ends with its link: the relinks below follow the sound again
         droppedAt.current = Date.now();
         log(`link lost after ${secs(droppedAt.current - connectedAt.current)}; last from the earbuds: ${recent?.join(" | ") || "nothing"}`);
@@ -265,13 +309,13 @@ export function useEarbuds() {
           // the case); after REUSE_MS __budpilotAutoConnect scans afresh, in case they're back under another address
           relinking.current = true;
           try {
-            while (wanted.current && !buds.current && soundHere.current !== false && Date.now() - droppedAt.current < REUSE_MS) {
+            while (t.id && wanted.current && !buds.current && soundHere.current !== false && Date.now() - droppedAt.current < REUSE_MS) {
               await sleep(RECONNECT_MS);
               if (!wanted.current || buds.current || connecting.current) continue;
               connecting.current = true;
               connectingSince.current = Date.now(); // or the stuck-attempt check takes it for hung and starts a second
               try {
-                await session.current!(await connectEarbuds({ reuse: true }), "the same earbuds");
+                await session.current!(await connectEarbuds({ to: t.id }), "the same earbuds");
               } catch (err) {
                 noteFail(err);
               } finally {
@@ -285,12 +329,15 @@ export function useEarbuds() {
       });
       const e = await Earbuds.open(t, (s) => showState(restoreIfDrifted(s))).catch(async (err) => {
         await t.close();
+        if (t.id && notJieli(err)) markIncompatible(t.id); // answers, but not as JieLi earbuds: don't try it again
         throw err;
       });
       // a slower attempt finished after another one won, or the user disconnected meanwhile
       if (buds.current || !wanted.current) return void (await e.close());
       buds.current = e;
       link.current = t;
+      if (t.id) rememberEarbuds(t.id, e.state.name); // with the name they report: how Shono knows their sound later
+      setLinkedId(t.id);
       poweredAt.current = Date.now(); // found freshly on: the firmware may still be about to switch by itself
       lastBattery.current = e.state.battery;
       setState(e.state);
@@ -358,7 +405,7 @@ export function useEarbuds() {
 
   /** `auto`: started by Shono itself; on failure it keeps waiting quietly instead of showing an error. */
   const connect = useCallback(
-    async ({ auto = false } = {}) => {
+    async ({ auto = false, to, look = false }: { auto?: boolean; to?: string; look?: boolean } = {}) => {
       if (connecting.current) return;
       connecting.current = true;
       connectingSince.current = Date.now();
@@ -366,10 +413,13 @@ export function useEarbuds() {
       setStatus(auto ? "reconnecting" : "connecting");
       wanted.current = true;
       paused.current = false;
-      manual.current = holdsWhenSoundLeaves(auto, soundHere.current);
+      // a pair the user picked stays until they pick another, wherever its sound is
+      manual.current = !!to || look || holdsWhenSoundLeaves(auto, soundHere.current);
       try {
-        // only the user's own Connect asks for Bluetooth access: an automatic try popped Android's question up by itself
-        await startSession(await connectEarbuds({ ask: !auto }));
+        // only the user's own Connect asks for Bluetooth access: an automatic try popped Android's question up by itself.
+        // Several pairs found and none playing here: asked on screen, never guessed
+        const ask = AppState.currentState === "active" && (!auto || Date.now() - declinedAt.current > ASK_AGAIN_MS) ? pick : undefined;
+        await startSession(await connectEarbuds({ ask: !auto, to, look, pick: ask }), to ? "picked" : look ? "picked from a scan" : undefined);
       } catch (e) {
         noteFail(e);
         if (auto) {
@@ -396,7 +446,45 @@ export function useEarbuds() {
         connecting.current = false;
       }
     },
-    [startSession, noteFail],
+    [startSession, noteFail, pick],
+  );
+
+  /** Lets go of the pair Shono holds without taking it for the earbuds leaving (no relink, no "Waiting"). */
+  const letGo = useCallback(() => {
+    const e = buds.current;
+    poll.current?.();
+    buds.current = undefined;
+    link.current = undefined;
+    setLinkedId(undefined);
+    droppedAt.current = Date.now();
+    return e?.close();
+  }, []);
+
+  /** The user picked another pair (the earbuds dropdown): let go of this one, connect to that one, and hold it. */
+  const switchTo = useCallback(
+    async (id: string) => {
+      if (id === link.current?.id && buds.current) return;
+      log(`switching to ${knownEarbuds().find((k) => k.id === id)?.name || id}, the user's pick`);
+      await letGo();
+      await connect({ to: id });
+    },
+    [letGo, connect],
+  );
+  /** "Look for other earbuds": let go, scan, and offer what's found. */
+  const lookForOthers = useCallback(async () => {
+    await letGo();
+    await connect({ look: true });
+  }, [letGo, connect]);
+  const forget = useCallback(
+    async (id: string) => {
+      if (id === link.current?.id) {
+        await letGo();
+        setStatus("idle");
+        wanted.current = false;
+      }
+      forgetEarbuds(id);
+    },
+    [letGo],
   );
 
   // The Windows shell calls this on start and every few seconds (with the user gesture Bluetooth scanning needs),
@@ -440,6 +528,18 @@ export function useEarbuds() {
       void e.close();
     }, RELEASE_MS);
   }, [pcLinked, status, connect]);
+
+  // Another pair Shono knows starts playing on this phone while it holds one that doesn't (the EQ2 in its case, the EQ35
+  // in your ears): it switches to the pair you're listening to. Not away from a pair the user picked.
+  useEffect(() => {
+    if (!soundId || status !== "connected" || manual.current || link.current?.id === soundId) return;
+    if (!knownEarbuds().some((k) => k.id === soundId)) return; // a pair not met yet: the next automatic try finds it
+    return later(() => {
+      if (manual.current || !buds.current || link.current?.id === soundId) return;
+      log("another pair of earbuds plays on this phone: switching to them");
+      void letGo()?.then(() => connect({ auto: true }));
+    }, RELEASE_MS);
+  }, [soundId, status, letGo, connect]);
 
   // A remount (a live-mode code edit, an error boundary) must not leave this copy's link open: the earbuds take one
   // link at a time, so the new copy could never connect and the screen would say "Not connected" for good.
@@ -517,7 +617,10 @@ export function useEarbuds() {
   // every render re-rendered the whole page on screen for anything at all, a sheet opening, a toast (the user, 2026-11-25)
   const busy = pending > 0;
   return useMemo(
-    () => ({ status, state: shown, error, busy, connect, disconnect, run, setEq, watchVolume, noisePref, setNoise, keep, setKeep, corrections, putting, pcLinked, soundChecked }),
-    [status, shown, error, busy, connect, disconnect, run, setEq, watchVolume, noisePref, setNoise, keep, setKeep, corrections, putting, pcLinked, soundChecked],
+    () => ({
+      status, state: shown, error, busy, connect, disconnect, run, setEq, watchVolume, noisePref, setNoise, keep, setKeep, corrections, putting, pcLinked, soundChecked,
+      earbuds: { known, linkedId, found, choose, switchTo, lookForOthers, forget } as EarbudsChoice,
+    }),
+    [status, shown, error, busy, connect, disconnect, run, setEq, watchVolume, noisePref, setNoise, keep, setKeep, corrections, putting, pcLinked, soundChecked, known, linkedId, found, choose, switchTo, lookForOthers, forget],
   );
 }

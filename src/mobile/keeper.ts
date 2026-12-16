@@ -29,11 +29,13 @@ export function keeperText(b: BudPilot, lastSeen = false) {
     title: live ? (keeping ?? "Connected to your earbuds") : "Waiting for your earbuds",
     text: !live
       ? "Shono connects by itself when they're out of the case"
-      : !b.keep && lastSeen
+      : (!b.keep || !b.has.noise) && lastSeen
         ? "Noting where you last used them (Last seen)"
-        : count && fastestMs !== undefined
-        ? `Put back ${count} time${count === 1 ? "" : "s"} today · fastest ${seconds(fastestMs)}`
-        : "Shono puts it back if your earbuds switch by themselves",
+        : !b.has.noise
+          ? "Game mode turns on by itself when you open a game"
+          : count && fastestMs !== undefined
+            ? `Put back ${count} time${count === 1 ? "" : "s"} today · fastest ${seconds(fastestMs)}`
+            : "Shono puts it back if your earbuds switch by themselves",
   };
 }
 
@@ -42,8 +44,9 @@ export function keeperText(b: BudPilot, lastSeen = false) {
  * Disconnect or its Stop button. */
 export function useKeeper(b: BudPilot, onboarded: boolean) {
   const lastSeen = useLastSeenOn();
-  const games = b.game.prefs.auto && b.game.usage; // Turn on with games: acts while the game is in front
-  const on = keeperAvailable() && !usingSample() && onboarded && (b.keep || lastSeen || games) && b.status !== "idle";
+  const games = b.has.game && b.game.prefs.auto && b.game.usage; // Turn on with games: acts while the game is in front
+  // keeping a noise setting only on earbuds with noise control (not known yet while waiting: then it stays on)
+  const on = keeperAvailable() && !usingSample() && onboarded && ((b.keep && b.has.noise) || lastSeen || games) && b.status !== "idle";
   const { title, text } = keeperText(b, lastSeen);
   const { disconnect } = b;
 

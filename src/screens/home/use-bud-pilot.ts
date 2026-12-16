@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useAdaptiveAnc } from "@/hooks/use-adaptive-anc";
 import { desktop } from "@/hooks/use-desktop";
 import { useEarbuds } from "@/hooks/use-earbuds";
 import { useGameMode } from "@/hooks/use-game-mode";
 import { useMyEqs } from "@/hooks/use-my-eqs";
+import { featuresOf, type Features } from "@/jieli/earbuds";
 import { useStartWithWindows } from "@/hooks/use-start-with-windows";
 import { type Correction, seconds } from "@/utils/corrections";
 import { loadPref, savePref } from "@/utils/prefs";
@@ -102,14 +103,18 @@ export function useBudPilot() {
   const earbuds = useEarbuds();
   const { status, state, run, setEq, noisePref } = earbuds;
   const myEqs = useMyEqs({ state, setEq });
-  const game = useGameMode({ state, connected: status === "connected", run, setEq, myEqs: myEqs.list });
+  // what this pair can do (a HOCO EQ2 has no noise control): the screens show only that. One object while it's the same
+  const hasKey = JSON.stringify(featuresOf(state));
+  const has = useMemo(() => JSON.parse(hasKey) as Features, [hasKey]);
+  // Game mode, and its watch for games, only on earbuds that have it
+  const game = useGameMode({ state, connected: status === "connected" && has.game, run, setEq, myEqs: myEqs.list });
   const startup = useStartWithWindows();
   const autoLevel = useCallback((level: number) => void run((e) => e.setAnc(1, level))(), [run]);
   // Adaptive runs app-wide (any view, or hidden in the tray)
   const adaptive = useAdaptiveAnc(state, noisePref, autoLevel);
   const notice = useStepInNotice(earbuds.corrections);
   const volumeTaps = useEarbudTaps(earbuds);
-  return { ...earbuds, game, startup, adaptive, notice, myEqs, volumeTaps };
+  return { ...earbuds, has, game, startup, adaptive, notice, myEqs, volumeTaps };
 }
 
 export type BudPilot = ReturnType<typeof useBudPilot>;
