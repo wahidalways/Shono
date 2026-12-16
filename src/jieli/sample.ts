@@ -19,17 +19,33 @@ export const CAPTURED_SYSINFO = fromHex(`ff 02 00 64 02 01 0c 0c 04 09 00 00 00 
 
 const WEAR = [0xff, 0xfd, 0xf6];
 const SETTING_BATTERY = 0;
+const SETTING_NAME = 1;
+const ATTR_ANC = 13;
+const ATTR_ANC_ALL = 14;
 const SETTING_KEYS = 2;
 const SETTING_WORK_MODE = 5;
 
-/** A pair of sample earbuds: out of the case at 82 % and 76 %, the case charging at 54 %. */
-export function sampleTransport(): Transport {
-  const settings = Uint8Array.from(CAPTURED_SETTINGS);
+/** Sample pairs Expo Go "finds" nearby, so the earbuds picker can be tried without Bluetooth: the EQ35 as captured, an
+ * EQ2 (no noise control, like the real one), and a pair of another make (drawn, not photographed). */
+export const SAMPLE_PAIRS = [
+  { id: "sample:eq35", name: "HOCO EQ35 ANC" },
+  { id: "sample:eq2", name: "HOCO EQ2" },
+  { id: "sample:tws", name: "TWS Pro" },
+] as const;
+const NO_NOISE = new Set(["HOCO EQ2"]);
+
+/** A pair of sample earbuds: out of the case at 82 % and 76 %, the case charging at 54 %. `name`: which of
+ * SAMPLE_PAIRS it answers as (the EQ35 by default). */
+export function sampleTransport(name: string = SAMPLE_PAIRS[0].name): Transport {
+  const settings = Uint8Array.from(
+    [...parseTlvs(CAPTURED_SETTINGS)].flatMap(([type, v]) => tlv(type, type === SETTING_NAME ? [...new TextEncoder().encode(name)] : [...v])),
+  );
   const at: Record<number, number> = {}; // setting type -> offset of its value
   for (let i = 0; i + 1 < settings.length; i += 1 + settings[i]) at[settings[i + 1]] = i + 2;
   settings.set([82, 76, 0x80 | 54], at[SETTING_BATTERY]);
   const sys = parseTlvs(CAPTURED_SYSINFO.subarray(1)); // attribute -> value, updated by what Shono sets
   sys.get(4)?.set([0], 0); // the EQ (attribute 4) starts on Normal, as new earbuds do (the capture was on a Custom curve)
+  if (NO_NOISE.has(name)) [ATTR_ANC, ATTR_ANC_ALL].forEach((n) => sys.delete(n));
   let wear = 2; // 2 on, 1 off
 
   let send: (b: Uint8Array) => void = () => {};
@@ -74,7 +90,7 @@ export function sampleTransport(): Transport {
   };
   let dropped = () => {};
   return {
-    name: "Sample earbuds",
+    name,
     write: async (b) => void setTimeout(() => reply(b), 12), // a little Bluetooth-like delay
     onData: (cb) => (send = cb),
     onDisconnect: (cb) => (dropped = cb),

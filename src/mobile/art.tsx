@@ -1,5 +1,8 @@
 // Icons the phone screens add to ui/icons, and the device photos.
+import { Image, View } from "react-native";
 import Svg, { Circle, Path } from "react-native-svg";
+
+import { useColors } from "@/theme";
 
 type P = { color: string; size?: number };
 const line = { fill: "none", strokeLinecap: "round", strokeLinejoin: "round" } as const;
@@ -60,14 +63,51 @@ export const CaseGlyph = ({ color, size = 25, on }: P & { on: boolean }) => (
 );
 
 
-// The device photos and the makers' logos (public/device-photos). shortcut: one model, add a table when there are more.
-export const PHOTOS = {
+// The device photos and the makers' logos (public/device-photos). Only models with photos are listed; any other pair
+// gets a simple drawing (DevicePic), so a HOCO EQ2 doesn't show an EQ35.
+const EQ35 = {
   left: require("../../public/device-photos/eq35/hd/left.webp"),
   right: require("../../public/device-photos/eq35/hd/right.webp"),
   case: require("../../public/device-photos/eq35/hd/case.webp"),
+};
+export const PHOTOS = {
+  ...EQ35,
   /** the case without the maker's logo, for the screens before a device is found */
   casePlain: require("../../public/device-photos/eq35/hd/case-plain.webp"),
 };
+export type DevicePart = "left" | "right" | "case";
+const MODELS: { match: RegExp; photos: Record<DevicePart, number> }[] = [{ match: /\bEQ35\b/i, photos: EQ35 }];
+
+/** The photos of the model these earbuds report, if Shono has them. */
+export function photosOf(name: string) {
+  return MODELS.find((m) => m.match.test(name))?.photos;
+}
+
+/** One part of the earbuds: its photo when Shono knows the model, otherwise a plain drawing. No `name` yet (nothing
+ * connected so far): the plain case photo. `h` its height; it fills the width it's given. */
+export function DevicePic({ name, part, h, opacity = 1 }: { name?: string; part: DevicePart; h: number; opacity?: number }) {
+  const c = useColors();
+  const photo = name === undefined ? (part === "case" ? PHOTOS.casePlain : PHOTOS[part]) : photosOf(name)?.[part];
+  if (photo) return <Image source={photo} resizeMode="contain" style={{ width: "100%", height: h, opacity }} />;
+  const ink = c.ink2;
+  return (
+    <View style={{ width: "100%", height: h, alignItems: "center", justifyContent: "center", opacity }}>
+      {part === "case" ? (
+        <Svg width={h * 0.9} height={h * 0.9} viewBox="0 0 24 24">
+          <Path d="M8.5 6h7a5 5 0 0 1 5 5v3a5 5 0 0 1-5 5h-7a5 5 0 0 1-5-5v-3a5 5 0 0 1 5-5Z" fill={c.well} stroke={ink} strokeWidth={0.8} />
+          <Path d="M3.6 10.5h16.8" stroke={ink} strokeWidth={0.6} {...line} />
+          <Circle cx={12} cy={14.6} r={0.7} fill={c.ok} />
+        </Svg>
+      ) : (
+        <Svg width={h * 0.8} height={h * 0.8} viewBox="0 0 24 24" style={part === "right" ? { transform: [{ scaleX: -1 }] } : undefined}>
+          <Path d="M14.2 11.5l1.7 8.6a1.7 1.7 0 0 1-3.3.7l-2.4-7.6" fill={c.well} stroke={ink} strokeWidth={0.8} strokeLinejoin="round" />
+          <Circle cx={11} cy={8.5} r={5.2} fill={c.well} stroke={ink} strokeWidth={0.8} />
+          <Circle cx={9.4} cy={7.4} r={1.6} fill="none" stroke={ink} strokeWidth={0.6} />
+        </Svg>
+      )}
+    </View>
+  );
+}
 const LOGOS: Record<string, { src: number; aspect: number }> = {
   HOCO: { src: require("../../public/device-photos/hoco-logo.png"), aspect: 237 / 75 },
 };

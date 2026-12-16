@@ -1,5 +1,5 @@
 import { type ComponentRef, memo, type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
-import { Modal, PanResponder, Pressable, StyleSheet, useWindowDimensions, View } from "react-native";
+import { Modal, PanResponder, StyleSheet, useWindowDimensions, View } from "react-native";
 import Animated, { Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -7,7 +7,7 @@ import Ionicons from "@expo/vector-icons/Ionicons";
 
 import { useColors } from "@/theme";
 
-import { Txt } from "./kit";
+import { Tap, Txt } from "./kit";
 
 /** A sheet's title and content as they last were while open, kept while it slides away: callers clear the state they
  * come from on closing, so a Delete read `Delete “”?` on its way down and a Rename turned into "Save EQ". */
@@ -92,7 +92,7 @@ export function Sheet({
     <Modal transparent visible animationType="none" statusBarTranslucent navigationBarTranslucent onRequestClose={onClose}>
       <View style={StyleSheet.absoluteFill} pointerEvents={isOpen ? "auto" : "none"}>
       <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: "#06080E" }, scrim]}>
-        <Pressable style={StyleSheet.absoluteFill} accessibilityLabel="Close" onPress={onClose} />
+        <Tap style={StyleSheet.absoluteFill} accessibilityLabel="Close" onPress={onClose} />
       </Animated.View>
       <Animated.View
         accessibilityViewIsModal
@@ -169,7 +169,7 @@ export function Popover({ anchor, label, onClose, width = 264, children }: { anc
         pointerEvents={open ? "auto" : "none"}
         onLayout={() => root.current?.measureInWindow((x, y) => setOrigin({ x, y }))}
       >
-        <Pressable style={StyleSheet.absoluteFill} accessibilityLabel="Close" onPress={onClose} />
+        <Tap style={StyleSheet.absoluteFill} accessibilityLabel="Close" onPress={onClose} />
         <Animated.View
           accessibilityViewIsModal
           accessibilityLabel={label}
@@ -202,7 +202,7 @@ export function MenuRow({ label, icon, on, danger, onPress }: { label: string; i
   const c = useColors();
   const color = danger ? c.danger : on ? c.signalInk : c.ink;
   return (
-    <Pressable
+    <Tap
       accessibilityRole={on === undefined ? "button" : "radio"}
       accessibilityState={on === undefined ? undefined : { selected: on }}
       onPress={onPress}
@@ -213,7 +213,7 @@ export function MenuRow({ label, icon, on, danger, onPress }: { label: string; i
         {label}
       </Txt>
       {on && <Ionicons name="checkmark" size={18} color={c.signalInk} />}
-    </Pressable>
+    </Tap>
   );
 }
 

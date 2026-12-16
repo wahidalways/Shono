@@ -3,7 +3,7 @@
 // disconnected, read once at that moment by the native side (modules/shono-keeper/LastSeen.kt) and kept on this phone.
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { use, useEffect, useState, useSyncExternalStore } from "react";
-import { AppState, Image, Linking, PermissionsAndroid, Platform, StyleSheet, Text, View } from "react-native";
+import { AppState, Linking, PermissionsAndroid, Platform, StyleSheet, Text, View } from "react-native";
 import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withDelay, withRepeat, withTiming } from "react-native-reanimated";
 
 import { knownEarbudsAddress } from "@/ble/connect";
@@ -12,7 +12,7 @@ import { F, useColors } from "@/theme";
 import { loadPref, savePref } from "@/utils/prefs";
 
 import { getLastSeen, type LastSeenPlace, locationOn, onLastSeen, setLastSeen } from "../../modules/shono-keeper";
-import { PHOTOS } from "./art";
+import { DevicePic, type DevicePart } from "./art";
 import { useAppActive } from "./battery";
 import { PageActive, useGlass, useSurface } from "./glass";
 import { Button, Card, CardHead, Press, T, tick, ToggleRow, Txt } from "./kit";
@@ -149,8 +149,8 @@ function PlaySound({ b }: { b: BudPilot }) {
             </Txt>
           </View>
           <View style={s.tiles}>
-            <EarTile label="Left" photo={PHOTOS.left} playing={on.left} onPress={() => send({ ...on, left: !on.left })} />
-            <EarTile label="Right" photo={PHOTOS.right} playing={on.right} onPress={() => send({ ...on, right: !on.right })} />
+            <EarTile label="Left" part="left" name={b.state?.name ?? ""} playing={on.left} onPress={() => send({ ...on, left: !on.left })} />
+            <EarTile label="Right" part="right" name={b.state?.name ?? ""} playing={on.right} onPress={() => send({ ...on, right: !on.right })} />
           </View>
           <Button label={both ? "Stop" : "Play on both"} kind={both ? "out" : "pri"} onPress={() => send(both ? NONE : { left: true, right: true })} />
           {error ? <Txt v="sub" style={{ color: c.danger }}>{error}</Txt> : null}
@@ -163,7 +163,7 @@ function PlaySound({ b }: { b: BudPilot }) {
 }
 
 /** One earbud: its photo, and while it plays, rings pulse out of it. */
-function EarTile({ label, photo, playing, onPress }: { label: string; photo: number; playing: boolean; onPress: () => void }) {
+function EarTile({ label, part, name, playing, onPress }: { label: string; part: DevicePart; name: string; playing: boolean; onPress: () => void }) {
   const c = useColors();
   const surface = useSurface();
   return (
@@ -176,7 +176,9 @@ function EarTile({ label, photo, playing, onPress }: { label: string; photo: num
       <View style={s.photoBox}>
         <Ring on={playing} delay={0} color={c.signal} />
         <Ring on={playing} delay={800} color={c.signal} />
-        <Image source={photo} resizeMode="contain" style={s.photo} />
+        <View style={s.photo}>
+          <DevicePic name={name} part={part} h={82} />
+        </View>
       </View>
       <Text style={[T.strong, { fontFamily: F.semibold, color: c.ink }]}>{label}</Text>
       <Txt v="small" style={{ color: playing ? c.signalInk : c.ink2 }}>

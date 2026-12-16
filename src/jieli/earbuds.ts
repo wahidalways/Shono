@@ -19,6 +19,8 @@ export type EarbudsState = {
   eqPresets: EqPreset[];
   keys: KeyBinding[];
   gameMode: boolean;
+  /** The earbuds report a work mode (normal or low delay), so they have Game mode; undefined until they do. */
+  hasGameMode?: boolean;
   /** Hoco wear detection; undefined until the earbuds report it (other models may not have it). */
   wearDetection?: boolean;
   /** The earbuds' own volume step: their volume taps change it, and Windows hands them its volume while sound plays. */
@@ -83,7 +85,10 @@ export function decodeSettings(data: Uint8Array): Partial<EarbudsState> {
     out.keys = [];
     for (let i = 0; i + 3 <= keys.length; i += 3) out.keys.push({ ear: keys[i], taps: keys[i + 1], fn: keys[i + 2] });
   }
-  if (mode) out.gameMode = mode[0] === 2;
+  if (mode) {
+    out.gameMode = mode[0] === 2;
+    out.hasGameMode = true;
+  }
   return out;
 }
 
@@ -127,6 +132,22 @@ export function decodeSysInfo(data: Uint8Array): Partial<EarbudsState> {
   }
   return out;
 }
+
+/** What a pair can do, from what it reports: Shono shows only these (a HOCO EQ2 has no noise control, so no noise card
+ * and no Sound tab). Any brand that speaks JieLi's protocol: nothing here is model by model. Unknown (not connected):
+ * everything, so the screens keep their usual "waiting" look. */
+export type Features = { noise: boolean; eq: boolean; game: boolean; touch: boolean; wear: boolean };
+export const ALL_FEATURES: Features = { noise: true, eq: true, game: true, touch: true, wear: true };
+export const featuresOf = (s: EarbudsState | undefined): Features =>
+  !s
+    ? ALL_FEATURES
+    : {
+        noise: Object.keys(s.ancGains).some((m) => m !== "0"), // a mode besides Off
+        eq: s.eqGains.length > 0 || s.eqPresets.length > 0,
+        game: !!s.hasGameMode,
+        touch: s.keys.length > 0,
+        wear: s.wearDetection !== undefined,
+      };
 
 export class Earbuds {
   state: EarbudsState;

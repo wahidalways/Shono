@@ -4,7 +4,7 @@
 // and the controls rest: no old values.
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { type ComponentRef, type ReactNode, type RefObject, useEffect, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import Animated, { Easing, FadeIn, useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -16,7 +16,7 @@ import { FindPage } from "./find";
 import { Glass } from "./glass";
 import { DeviceCard, Leave, NoiseCard, type TourRefs, useLeaving, Welcome } from "./home";
 import { FnGlyph } from "./icons";
-import { Card, CardHead, GearButton, Mark, Press, Rise, Seg, Switch, tick, Txt } from "./kit";
+import { Card, CardHead, GearButton, Mark, Press, Rise, Seg, Switch, Tap, tick, Txt } from "./kit";
 import { LatencyCheck } from "./latency";
 import { Masonry } from "./masonry";
 
@@ -68,7 +68,7 @@ function GameCard({ b, fill }: { b: BudPilot; fill?: boolean }) {
       </View>
       <GameEqPicker b={b} />
       <AutoGamesRow b={b} />
-      <Pressable
+      <Tap
         accessibilityRole="button"
         accessibilityState={{ expanded: latency }}
         onPress={() => {
@@ -82,7 +82,7 @@ function GameCard({ b, fill }: { b: BudPilot; fill?: boolean }) {
           <Txt v="sub">Hear how much quicker Game mode is</Txt>
         </View>
         <Ionicons name={latency ? "chevron-up" : "chevron-down"} size={18} color={c.ink2} />
-      </Pressable>
+      </Tap>
       {latency && (
         <Animated.View entering={FadeIn.duration(220)}>
           <LatencyCheck gameOn={on} />
@@ -107,10 +107,13 @@ function TouchCard({ b, tablet }: { b: BudPilot; tablet: boolean }) {
         <Txt v="head" accessibilityRole="header" style={s.grow}>
           Touch controls
         </Txt>
-        <View style={s.earSeg}>
-          <Seg label="Earbud" small options={EARS.map((e) => ({ value: e.ear, label: e.label }))} value={ear} onChange={setEar} />
-        </View>
+        {b.has.touch && (
+          <View style={s.earSeg}>
+            <Seg label="Earbud" small options={EARS.map((e) => ({ value: e.ear, label: e.label }))} value={ear} onChange={setEar} />
+          </View>
+        )}
       </View>
+      {b.has.touch && (
       <View style={s.keyRows}>
         {k.tapCounts.map((taps) => {
           const fn = k.fnOf(ear, taps);
@@ -136,8 +139,9 @@ function TouchCard({ b, tablet }: { b: BudPilot; tablet: boolean }) {
           );
         })}
       </View>
+      )}
       <View style={[s.facts, { borderTopColor: c.hair }]}>
-        <TouchFacts />
+        <TouchFacts noise={b.has.noise} />
       </View>
       <WearRow b={b} />
     </Card>
@@ -182,10 +186,14 @@ export function DashboardBoard({ b, sideways, width, refs, tablet }: { b: BudPil
     </View>
   );
   const find = <FindPage key="find" b={b} wide={!sideways} />;
+  // only what this pair has (a HOCO EQ2: no noise control); while waiting, all of them, as placeholders
+  const has = b.has;
+  const touchOrWear = has.touch || has.wear;
 
   if (sideways) {
     // in reading order: the first ones start the columns (the earbuds top left), the rest fill the shortest
-    const bricks = [device, noise, eq, game, touch, find].map((node) => ({ key: String(node.key), node }));
+    const all = [device, has.noise && noise, has.eq && eq, has.game && game, touchOrWear && touch, find].filter((n) => !!n);
+    const bricks = all.map((node) => ({ key: String(node.key), node }));
     return (
       // shared out again when the earbuds come or go: most cards change size then
       <Masonry viewRef={refs?.stack} bricks={bricks} columns={width >= 1100 ? 3 : 2} width={width} gap={GAP} regroup={controls ? "on" : "off"} />
@@ -201,12 +209,14 @@ export function DashboardBoard({ b, sideways, width, refs, tablet }: { b: BudPil
         <Leave leaving={leaving}>
           <View style={s.col}>
             {/* side by side, the same height: noise spreads its parts, Game keeps its own */}
-            <View style={s.row}>
-              {noise}
-              {game}
-            </View>
-            {eq}
-            {touch}
+            {(has.noise || has.game) && (
+              <View style={s.row}>
+                {has.noise && noise}
+                {has.game && game}
+              </View>
+            )}
+            {has.eq && eq}
+            {touchOrWear && touch}
           </View>
         </Leave>
       )}
@@ -258,7 +268,7 @@ export function SidePanel({ open, title, lede, onClose, target, children }: { op
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents={open ? "auto" : "none"}>
       <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: "#06080E" }, scrim]}>
-        <Pressable style={StyleSheet.absoluteFill} accessibilityLabel="Close" onPress={onClose} />
+        <Tap style={StyleSheet.absoluteFill} accessibilityLabel="Close" onPress={onClose} />
       </Animated.View>
       <Animated.View accessibilityViewIsModal style={[s.panel, { width: w, borderLeftColor: c.hair }, slide]}>
         <Glass target={target} radius={0} flat fill={c.dark ? "rgba(14, 15, 18, 0.94)" : "rgba(244, 246, 250, 0.94)"} style={StyleSheet.absoluteFill} />
@@ -266,9 +276,9 @@ export function SidePanel({ open, title, lede, onClose, target, children }: { op
           <Txt v="big" accessibilityRole="header" numberOfLines={1} style={s.grow}>
             {title}
           </Txt>
-          <Pressable accessibilityRole="button" accessibilityLabel="Close" hitSlop={6} onPress={onClose} style={[s.close, { backgroundColor: c.well }]}>
+          <Tap accessibilityRole="button" accessibilityLabel="Close" hitSlop={6} onPress={onClose} style={[s.close, { backgroundColor: c.well }]}>
             <Ionicons name="close" size={22} color={c.ink} />
-          </Pressable>
+          </Tap>
         </View>
         <ScrollView contentContainerStyle={[s.panelBody, { paddingBottom: insets.bottom + 28, paddingRight: 20 + insets.right }]}>
           {lede ? (

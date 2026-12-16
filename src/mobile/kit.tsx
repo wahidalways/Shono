@@ -38,6 +38,18 @@ export const tick = () => void Haptics.selectionAsync().catch(() => {}); // a li
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
+/** How far a finger may slide before a press is let go: anywhere. With ANDROID_SYNCHRONOUSLY_UPDATE_UI_PROPS (package.json),
+ * Reanimated moves a card on screen without telling React's layout, so for about a second after a card moves, React
+ * checks the finger against where the card *was*. A finger that slid a few pixels counted as "slid off", and the
+ * press did nothing: the tour's Next needed two taps (seen on the tablet: a still tap worked, a 5 px slide didn't).
+ * A scroll still takes the finger over and ends the press. */
+export const HOLD = { top: 4000, bottom: 4000, left: 4000, right: 4000 } as const;
+
+/** A plain Pressable that keeps the press however the finger slides (HOLD). */
+export function Tap(props: PressableProps) {
+  return <Pressable pressRetentionOffset={HOLD} {...props} />;
+}
+
 /** Anything pressable: sinks a little under the finger and springs back. */
 export function Press({ style, children, scale = 0.96, ...rest }: PressableProps & { style?: StyleProp<ViewStyle>; scale?: number; children: ReactNode }) {
   const down = useSharedValue(1);
@@ -45,6 +57,7 @@ export function Press({ style, children, scale = 0.96, ...rest }: PressableProps
   const a = useAnimatedStyle(() => ({ transform: [{ scale: down.get() }] }));
   return (
     <AnimatedPressable
+      pressRetentionOffset={HOLD}
       {...rest}
       style={[style, a]}
       onPressIn={(e) => {

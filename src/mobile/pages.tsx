@@ -1,6 +1,6 @@
 // The phone's tabs and the tablet's pages: Sound, Equalizer, Game, Touch controls, and App settings.
 import { type ComponentProps, use, useEffect, useState } from "react";
-import { AppState, Linking, Platform, Pressable, Share, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
+import { AppState, Linking, Platform, Share, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import Animated, { Easing, FadeIn, FadeOut, interpolate, LayoutAnimationConfig, LinearTransition, useAnimatedStyle, useReducedMotion, useSharedValue, withRepeat, withSequence, withSpring, withTiming } from "react-native-reanimated";
 import Svg, { G, Path } from "react-native-svg";
 
@@ -27,7 +27,8 @@ import { BATTERY_STYLES, useAppActive } from "./battery";
 import { PageActive, useGlass, useSurface } from "./glass";
 import { eqTitle, GameEqChips, PHONE_STRENGTHS } from "./home";
 import { LatencyCheck } from "./latency";
-import { Button, Card, CardHead, Chip, Lockup, Pill, Pills, Press, Seg, Switch, T, tick, ToggleRow, Txt } from "./kit";
+import { Button, Card, CardHead, Chip, Lockup, Pill, Pills, Press, Seg, Switch, T, Tap, tick, ToggleRow, Txt } from "./kit";
+import { openEarbudsPicker } from "./earbuds-picker";
 import { type Anchor, measureAnchor, MenuRow, Popover, Sheet } from "./sheet";
 import { UpdatesCard } from "./update";
 
@@ -374,7 +375,7 @@ function Eq({ b, ui, one }: { b: BudPilot; ui: Ui; one?: boolean }) {
                 </Press>
               )}
               {actions.length > 0 && (
-                <Pressable
+                <Tap
                   accessibilityRole="button"
                   accessibilityLabel="More EQ actions"
                   hitSlop={8}
@@ -382,7 +383,7 @@ function Eq({ b, ui, one }: { b: BudPilot; ui: Ui; one?: boolean }) {
                   style={({ pressed }) => [s.dots, { backgroundColor: pressed ? c.hair : c.well }]}
                 >
                   <Ionicons name="ellipsis-horizontal" size={18} color={c.ink} />
-                </Pressable>
+                </Tap>
               )}
             </View>
           }
@@ -713,10 +714,10 @@ export function TouchPage({ b, ui }: { b: BudPilot; ui: Ui }) {
   return (
     <View style={s.stack}>
       {k.sheet}
-      <TapsTiles k={k} />
+      {b.has.touch && <TapsTiles k={k} />}
       <Card>
         <CardHead title="Built in" right={<Txt v="sub">Can&apos;t be changed</Txt>} />
-        <TouchFacts />
+        <TouchFacts noise={b.has.noise} />
       </Card>
       {state.wearDetection !== undefined && (
         <Card>
@@ -787,12 +788,13 @@ const FACTS: { icon: ComponentProps<typeof Ionicons>["name"]; k: string; v: stri
   { icon: "close-circle-outline", k: "During a call", v: "Double tap hangs up" },
 ];
 
-/** What the earbuds do that can't be changed: press and hold, and calls; each with its icon. */
-export function TouchFacts() {
+/** What the earbuds do that can't be changed: press and hold (it cycles the noise modes, so only on earbuds that have
+ * them), and calls; each with its icon. */
+export function TouchFacts({ noise = true }: { noise?: boolean }) {
   const c = useColors();
   return (
     <View style={s.facts}>
-      {FACTS.map((f) => (
+      {FACTS.filter((f) => noise || f.k !== "Press and hold").map((f) => (
         <View key={f.k} style={s.fact}>
           <View style={[s.factIcon, { backgroundColor: c.well }]}>
             <Ionicons name={f.icon} size={18} color={c.ink2} />
@@ -951,13 +953,14 @@ export function AppContent({ b, onTour, onFirstRun }: { b: BudPilot; onTour?: ()
       <Card>
         <CardHead title="Earbuds" />
         <KV k={live ? b.state!.name : "Your earbuds"} v={live ? "Connected" : b.status === "reconnecting" ? "Waiting" : b.status === "connecting" ? "Connecting…" : "Not connected"} />
-        <KV k="Supported earbuds" v="HOCO EQ35 ANC · more coming" />
+        <KV k="Works with" v="HOCO and other JieLi earbuds" />
         <Txt v="sub">{usingSample() ? "Sample earbuds: Expo Go has no Bluetooth. Install the Shono app to use real ones." : "One app at a time: close other apps that control your earbuds first."}</Txt>
         {live || b.status === "reconnecting" ? (
           <Button label="Disconnect" kind="out" onPress={() => void b.disconnect()} />
         ) : (
           <Button label={b.status === "connecting" ? "Connecting…" : "Connect"} kind="pri" onPress={() => b.status === "idle" && void b.connect()} />
         )}
+        <Button label="Switch earbuds" kind="out" onPress={openEarbudsPicker} />
       </Card>
       {keeperAvailable() && <BackgroundCard />}
       {keeperAvailable() && <LogCard />}

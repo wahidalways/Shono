@@ -32,6 +32,8 @@ import { later } from "@/utils/later";
 import { loadPref, savePref } from "@/utils/prefs";
 
 import { CaseGlyph } from "./art";
+import { usingSample } from "@/ble/connect";
+import { EarbudsSheets } from "./earbuds-picker";
 import { useAppActive } from "./battery";
 import { askBackgroundUnrestricted, backgroundUnrestricted } from "../../modules/shono-keeper";
 import { FindPage } from "./find";
@@ -472,9 +474,13 @@ export function MobileApp() {
   const tablet = Math.min(width, height) >= 600;
   const sideways = tablet && width > height; // the board on one screen; held upright, a tablet works like a phone
   const edge = tablet ? Math.max(24, Math.round((width - COLUMN) / 2)) : 16;
-  const tabs = PHONE_TABS;
+  // a tab for each thing this pair can do (a HOCO EQ2: no Sound tab, it has no noise control); all while waiting
+  const { has } = b;
+  const tabs = PHONE_TABS.filter(([t]) => (t === "sound" ? has.noise : t === "eq" ? has.eq : t === "game" ? has.game : t === "touch" ? has.touch || has.wear : true));
   const pages = PHONE_PAGES;
   const [cur, setTab] = useState<Tab>("home");
+  // the page showing went (other earbuds without it): back to Home
+  if (cur !== "home" && cur !== "find" && cur !== "app" && !tabs.some(([t]) => t === cur)) setTab("home");
   const [last, setLast] = useState({ cur, prev: cur }); // the tab before, so a new page slides in from its side
   if (last.cur !== cur) setLast({ cur, prev: last.cur });
   const [panel, setPanel] = useState(false); // sideways: App settings over the board
@@ -531,10 +537,11 @@ export function MobileApp() {
   // built when the tour starts (the stops find their cards then, through refs)
   const tourStops = (): TourStop[] => [
     stop("device", card("device")),
-    stop("noise", card("noise")),
-    stop("eq", card("eq")),
-    stop("game", card("game")),
-    ...(tablet ? [stop("touch", card("touch"))] : []),
+    // only the cards these earbuds have
+    ...(has.noise ? [stop("noise", card("noise"))] : []),
+    ...(has.eq ? [stop("eq", card("eq"))] : []),
+    ...(has.game ? [stop("game", card("game"))] : []),
+    ...(tablet && (has.touch || has.wear) ? [stop("touch", card("touch"))] : []),
     sideways ? stop("gear", () => inWindow(navRef.current), 24) : stop("tabs", () => inWindow(navRef.current), 0),
   ];
   const startTour = () => {
@@ -571,6 +578,8 @@ export function MobileApp() {
     setPanel(false);
     savePref(ONBOARDED_KEY, false);
     setOnboarded(false);
+    // Expo Go: start like a new phone, so the sample pairs are "found" and the picker asks (real pairs are kept)
+    if (usingSample()) b.earbuds.known.forEach((k) => void b.earbuds.forget(k.id));
   };
 
   // "Run without limits", offered once: the first time Shono's background service runs (Keep my noise setting or Last
@@ -708,6 +717,8 @@ export function MobileApp() {
       </Sheet>
       {tour && <Tour stops={tour} tablet={tablet} onEnd={endTour} />}
       {!onboarded && <Onboarding b={b} onDone={firstRunDone} />}
+      {/* after the first run, so its "Which earbuds?" shows over it there too (the first run waits for that pick) */}
+      <EarbudsSheets b={b} tablet={tablet} />
       <BluetoothGate onBack={() => !onboarded && b.status === "idle" && void b.connect()} />
       <UpdateSheet tablet={tablet} />
       <Toast note={note} />

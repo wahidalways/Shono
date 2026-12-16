@@ -1,7 +1,7 @@
 // The first run (artifacts/shono-guidance.html): Welcome → Bluetooth access (location on Android 11 and older) →
 // Connect, which connects by itself and offers a short tour of Home. Shown once; the tour can be replayed from App.
 import { type ComponentRef, type ReactNode, useEffect, useRef, useState } from "react";
-import { Image, Linking, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { Image, Linking, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import Animated, {
   Easing,
   FadeIn,
@@ -22,8 +22,8 @@ import { later } from "@/utils/later";
 
 import Ionicons from "@expo/vector-icons/Ionicons";
 
-import { brandOf, PHOTOS } from "./art";
-import { Button, Lockup, Press, Rise, SPRING, T, tick, Txt } from "./kit";
+import { brandOf, DevicePic, PHOTOS } from "./art";
+import { Button, Lockup, Press, Rise, SPRING, T, Tap, tick, Txt } from "./kit";
 import { AccentPicker } from "./pages";
 import { type Anchor, measureAnchor, Popover } from "./sheet";
 
@@ -82,8 +82,10 @@ function Pulse({ delay, color }: { delay: number; color: string }) {
   return <Animated.View style={[s.dot, { backgroundColor: color }, a]} />;
 }
 
+const FIND_H = 150; // the case photo on the Connect step
+
 /** Fades between two photos of the case: without the maker's logo while searching, the device's own once found. */
-function CasePhoto({ found }: { found: boolean }) {
+function CasePhoto({ found, name }: { found: boolean; name?: string }) {
   const p = useSharedValue(found ? 1 : 0);
   useEffect(() => p.set(withTiming(found ? 1 : 0, { duration: 500 })), [found, p]);
   const branded = useAnimatedStyle(() => ({ opacity: p.get() }));
@@ -91,7 +93,8 @@ function CasePhoto({ found }: { found: boolean }) {
   return (
     <View style={s.find}>
       <Animated.Image source={PHOTOS.casePlain} resizeMode="contain" style={[s.findImg, plain]} />
-      <Animated.Image source={PHOTOS.case} resizeMode="contain" style={[s.findImg, StyleSheet.absoluteFill, branded]} />
+      {/* the pair's own photo, or a drawing for a model Shono has no photos of */}
+      <Animated.View style={[StyleSheet.absoluteFill, s.findPic, branded]}>{found && <DevicePic name={name ?? ""} part="case" h={FIND_H} />}</Animated.View>
     </View>
   );
 }
@@ -149,16 +152,16 @@ export function Onboarding({ b, onDone }: { b: BudPilot; onDone: (tour: boolean)
           </View>
         ) : (
           <>
-            <Pressable accessibilityRole="button" accessibilityLabel="Back" hitSlop={8} onPress={() => go(STEPS[i - 1])} style={s.iconBtn}>
+            <Tap accessibilityRole="button" accessibilityLabel="Back" hitSlop={8} onPress={() => go(STEPS[i - 1])} style={s.iconBtn}>
               <Ionicons name="chevron-back" size={24} color={c.ink} />
-            </Pressable>
+            </Tap>
             <View style={s.progress} accessibilityLabel={`Step ${i} of 2`}>
               <Segment on={i >= 1} />
               <Segment on={i >= 2} />
             </View>
           </>
         )}
-        <Pressable
+        <Tap
           accessibilityRole="button"
           accessibilityLabel="Colour"
           hitSlop={8}
@@ -169,7 +172,7 @@ export function Onboarding({ b, onDone }: { b: BudPilot; onDone: (tour: boolean)
           style={[s.iconBtn, s.right]}
         >
           <View style={[s.swatch, { backgroundColor: c.signalFill, borderColor: c.hair }]} />
-        </Pressable>
+        </Tap>
         <Popover anchor={palette} label="Colour" width={300} onClose={() => setPalette(undefined)}>
           <View style={s.palette}>
             <Txt v="small" muted>
@@ -178,7 +181,7 @@ export function Onboarding({ b, onDone }: { b: BudPilot; onDone: (tour: boolean)
             <AccentPicker />
           </View>
         </Popover>
-        <Pressable
+        <Tap
           accessibilityRole="button"
           accessibilityLabel={c.dark ? "Switch to light mode" : "Switch to dark mode"}
           hitSlop={8}
@@ -189,7 +192,7 @@ export function Onboarding({ b, onDone }: { b: BudPilot; onDone: (tour: boolean)
           style={s.iconBtn}
         >
           <Ionicons name={c.dark ? "sunny-outline" : "moon-outline"} size={22} color={c.ink} />
-        </Pressable>
+        </Tap>
       </View>
 
       <View style={s.steps}>
@@ -302,7 +305,7 @@ export function Onboarding({ b, onDone }: { b: BudPilot; onDone: (tour: boolean)
             bottom={insets.bottom}
             art={
               <Rise k={0} style={s.findWrap}>
-                <CasePhoto found={live} />
+                <CasePhoto found={live} name={b.state?.name} />
                 {!live && !b.error ? <Looking /> : <View style={s.lookingSpace} />}
               </Rise>
             }
@@ -525,7 +528,7 @@ export function Tour({ stops, onEnd, tablet }: { stops: TourStop[]; onEnd: (fini
         pointerEvents="none"
         style={[s.spot, { boxShadow: `0 0 0 3000px ${c.dark ? "rgba(0,0,0,0.7)" : "rgba(6,8,14,0.58)"}`, borderColor: c.dark ? "rgba(255,255,255,0.3)" : "rgba(255,255,255,0.6)" }, spot]}
       />
-      <Pressable style={StyleSheet.absoluteFill} accessible={false} onPress={() => {}} />
+      <Tap style={StyleSheet.absoluteFill} accessible={false} onPress={() => {}} />
       <Animated.View
         accessibilityViewIsModal
         onLayout={(e) => {
@@ -548,9 +551,9 @@ export function Tour({ stops, onEnd, tablet }: { stops: TourStop[]; onEnd: (fini
           </Txt>
         </Animated.View>
         <View style={s.tipBtns}>
-          <Pressable accessibilityRole="button" onPress={() => onEnd(false)} hitSlop={8} style={[s.tipSkip, last && s.hidden]} disabled={last}>
+          <Tap accessibilityRole="button" onPress={() => onEnd(false)} hitSlop={8} style={[s.tipSkip, last && s.hidden]} disabled={last}>
             <Text style={[T.strong, { color: c.signalInk, fontFamily: F.semibold, fontSize: 14 }]}>Skip</Text>
-          </Pressable>
+          </Tap>
           <Button label={last ? "Done" : "Next"} kind="pri" style={s.tipNext} onPress={() => (last ? onEnd(true) : setI(i + 1))} />
         </View>
       </Animated.View>
@@ -599,8 +602,9 @@ const s = StyleSheet.create({
   fact: { flexDirection: "row", alignItems: "center", gap: 10 },
   alert: { marginTop: 16, borderRadius: 14, padding: 14 },
   findWrap: { alignItems: "center", marginBottom: 24 },
-  find: { width: 180, height: 150 },
+  find: { width: 180, height: FIND_H },
   findImg: { width: "100%", height: "100%" },
+  findPic: { justifyContent: "center" },
   looking: { flexDirection: "row", alignItems: "center", gap: 8, height: 22, marginTop: 18 },
   lookingSpace: { height: 22, marginTop: 18 },
   dot: { width: 7, height: 7, borderRadius: 4 },

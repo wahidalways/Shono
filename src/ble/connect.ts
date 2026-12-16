@@ -2,7 +2,8 @@ import { AppState, PermissionsAndroid, Platform, TurboModuleRegistry } from "rea
 import type { Peripheral } from "react-native-ble-manager";
 
 import type { Transport } from "@/jieli/client";
-import { sampleTransport } from "@/jieli/sample";
+import { SAMPLE_PAIRS, sampleTransport } from "@/jieli/sample";
+import { type FoundEarbuds, forget, type KnownEarbuds, noteIncompatible, pickFound, remember, type SoundDevice, target } from "@/utils/earbuds-list";
 import { loadPref, savePref } from "@/utils/prefs";
 
 import { later, sleep } from "@/utils/later";
@@ -20,6 +21,7 @@ const SERVICE = "0000ae00-0000-1000-8000-00805f9b34fb";
 const WRITE = "0000ae01-0000-1000-8000-00805f9b34fb";
 const NOTIFY = "0000ae02-0000-1000-8000-00805f9b34fb";
 const SCAN_S = 8;
+const COLLECT_MS = 1500; // after a scan finds one pair, how long it listens for others (so you can pick)
 const CONNECT_TIMEOUT_MS = 8000;
 const FAST_FAIL_MS = 2000; // a link that fails sooner was refused (Android's GATT error 133, common while the sound connects)
 const RETRY_MS = 600; // and a second try a moment later usually works
@@ -27,34 +29,85 @@ const SETUP_MS = 8000; // a fresh link runs at full speed this long: the handsha
 const MTU = 247; // what the earbuds agreed to on Windows
 
 let started: Promise<void> | undefined;
+
+// Every pair Shono has talked to, newest first (utils/earbuds-list.ts), remembered across restarts: reconnecting goes
+// straight to them, since Android doesn't let an app in the background scan without filters while the screen is off.
+// Any brand: whatever speaks JieLi's control protocol. Shono used to keep one address (LAST_KEY, read once to carry over).
+const KNOWN_KEY = "budpilot.earbuds";
 const LAST_KEY = "budpilot.lastEarbuds";
-// the earbuds found last, remembered across restarts: reconnecting goes straight to them, since Android doesn't let an
-// app in the background scan without filters while the screen is off
-let known: string | undefined;
-const lastEarbuds = () => (known ??= loadPref<string>(LAST_KEY));
+const INCOMPATIBLE_KEY = "budpilot.notEarbuds"; // devices found not to speak JieLi (a car stereo, a speaker)
+const MISSES_TO_GIVE_UP = 3; // tries at a device never met that just time out: then it's taken for one that can't
 
-/** The earbuds' Bluetooth address (the same for sound and for Shono's link), once Shono has found them. */
-export const knownEarbudsAddress = () => lastEarbuds();
+let knownList: KnownEarbuds[] | undefined;
+let incompatibleList: string[] | undefined;
+const knownChanged = new Set<() => void>();
+const misses = new Map<string, number>();
 
-const isEarbudsName = (name: string | undefined) => (name ?? "").toUpperCase().startsWith("HOCO");
-const isEarbuds = (p: Peripheral) =>
-  isEarbudsName(p.name ?? p.advertising?.localName) ||
-  !!p.advertising?.serviceUUIDs?.some((u) => u.toLowerCase() === SERVICE || u.toLowerCase() === "ae00");
+/** The pairs Shono has talked to, newest first. */
+export function knownEarbuds(): KnownEarbuds[] {
+  if (knownList) return knownList;
+  const saved = loadPref<KnownEarbuds[]>(KNOWN_KEY);
+  const last = loadPref<string>(LAST_KEY);
+  return (knownList = saved ?? (last ? [{ id: last, name: "", usedAt: 0 }] : []));
+}
+/** Calls back when that list changes; returns the unsubscribe. */
+export function onKnownEarbudsChanged(cb: () => void) {
+  knownChanged.add(cb);
+  return () => void knownChanged.delete(cb);
+}
+function saveKnown(next: KnownEarbuds[]) {
+  knownList = next;
+  savePref(KNOWN_KEY, next);
+  knownChanged.forEach((cb) => cb());
+}
+/** Notes a pair as just used (after its handshake, with the name it reports). */
+export function rememberEarbuds(id: string, name: string) {
+  misses.delete(id);
+  saveKnown(remember(knownEarbuds(), id, name, Date.now()));
+}
+export const forgetEarbuds = (id: string) => saveKnown(forget(knownEarbuds(), id));
 
-/** The earbuds' address when they're connected to this phone for sound: their control channel (Bluetooth LE) uses the
- * same address, so Shono can connect to it straight away, without a scan. "unknown": Shono can't tell (no Bluetooth
- * access yet, Bluetooth off, or no native module). */
-async function earbudsPlayingHere(): Promise<string | undefined | "unknown"> {
-  if (NO_BLUETOOTH || !(await hasBluetoothAccess()) || (await bluetoothState()) !== "on") return "unknown";
-  const devices = await soundDevices();
-  if (!devices) return "unknown";
-  const last = lastEarbuds();
-  return devices.find((d) => d.address === last || isEarbudsName(d.name))?.address;
+const incompatible = () => (incompatibleList ??= loadPref<string[]>(INCOMPATIBLE_KEY) ?? []);
+/** A device that turned out not to speak JieLi: not tried again (unless a scan finds it offering JieLi's service). */
+export function markIncompatible(address: string) {
+  if (knownEarbuds().some((k) => k.id === address)) return; // a pair that worked before: it was a bad moment, not a bad device
+  incompatibleList = noteIncompatible(incompatible(), address);
+  savePref(INCOMPATIBLE_KEY, incompatibleList);
+  logLine(`${address} doesn't speak JieLi's protocol: not tried again`);
+}
+function compatibleAgain(address: string) {
+  if (!incompatible().some((a) => a.toUpperCase() === address.toUpperCase())) return;
+  incompatibleList = incompatible().filter((a) => a.toUpperCase() !== address.toUpperCase());
+  savePref(INCOMPATIBLE_KEY, incompatibleList);
 }
 
-/** Whether the earbuds' sound is on this phone (undefined: can't tell), now and whenever it changes. Shono follows the
- * sound: it holds the earbuds' one control link while they play here, and lets another device have it otherwise. */
-export function watchSoundHere(cb: (here: boolean | undefined) => void): () => void {
+/** The address of the pair used last (for Last seen), once Shono has found one. */
+export const knownEarbudsAddress = () => knownEarbuds()[0]?.id;
+
+const hasJieliService = (p: Peripheral) => !!p.advertising?.serviceUUIDs?.some((u) => u.toLowerCase() === SERVICE || u.toLowerCase() === "ae00");
+/** Whether a device a scan found may be earbuds Shono can talk to: it offers JieLi's control service, it's a pair Shono
+ * knows, it's what plays on the phone, or it's from a maker known to use JieLi chips. */
+function mayBeEarbuds(p: Peripheral, soundName?: string) {
+  const name = (p.name ?? p.advertising?.localName ?? "").trim();
+  const same = (n: string) => !!n && n.toLowerCase() === name.toLowerCase();
+  if (hasJieliService(p) || knownEarbuds().some((k) => k.id === p.id || same(k.name))) return true;
+  if (incompatible().some((a) => a.toUpperCase() === p.id.toUpperCase())) return false;
+  return (!!soundName && same(soundName)) || name.toUpperCase().startsWith("HOCO");
+}
+
+/** What plays on this phone right now: which pair to reach first, and whether it plays here. "unknown": Shono can't
+ * tell (no Bluetooth access yet, Bluetooth off, or no native module). */
+async function soundNow(): Promise<(ReturnType<typeof target> & { sound: SoundDevice[] }) | "unknown"> {
+  if (NO_BLUETOOTH || !(await hasBluetoothAccess()) || (await bluetoothState()) !== "on") return "unknown";
+  const sound = await soundDevices();
+  if (!sound) return "unknown";
+  return { ...target(knownEarbuds(), sound, incompatible()), sound };
+}
+
+/** Whether earbuds Shono can talk to play on this phone (undefined: can't tell), and which (`id`: their control
+ * address), now and whenever it changes. Shono follows the sound: it holds that pair's one control link while they
+ * play here, and lets another device have it otherwise. */
+export function watchSoundHere(cb: (here: boolean | undefined, id?: string) => void): () => void {
   if (NO_BLUETOOTH || Platform.OS !== "android") {
     cb(undefined); // can't tell, now and later (sample earbuds in Expo Go)
     return () => {};
@@ -63,14 +116,18 @@ export function watchSoundHere(cb: (here: boolean | undefined) => void): () => v
   let asked = 0; // a slower, older answer must not overwrite a newer one
   const look = async () => {
     const mine = ++asked;
-    const a = await earbudsPlayingHere();
-    if (alive && mine === asked) cb(a === "unknown" ? undefined : a !== undefined);
+    const now = await soundNow();
+    if (!alive || mine !== asked) return;
+    if (now === "unknown") cb(undefined);
+    else cb(now.playing, now.playing ? now.id : undefined);
   };
   void look();
   const sub = onSoundDevicesChanged(() => void look());
+  const known = onKnownEarbudsChanged(() => void look()); // a pair just met: its sound may be what plays
   return () => {
     alive = false;
     sub.remove();
+    known();
   };
 }
 
@@ -133,84 +190,131 @@ export async function requestBluetoothAccess(): Promise<"granted" | "denied" | "
   return wanted.some((p) => got[p] === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN) ? "blocked" : "denied";
 }
 
-/** Scans until the earbuds show up (or SCAN_S passes). */
-async function find(BleManager: Ble): Promise<string> {
+/** Scans for earbuds Shono may talk to (see mayBeEarbuds): once one shows up it listens COLLECT_MS more for others, so
+ * several pairs can be offered to pick from; up to SCAN_S in all. */
+async function find(BleManager: Ble, soundName?: string): Promise<FoundEarbuds[]> {
   return new Promise((resolve, reject) => {
+    const found = new Map<string, FoundEarbuds>();
     let done = false;
-    const finish = (fn: () => void) => {
+    let stopSoon = () => {};
+    const finish = (err?: unknown) => {
       if (done) return;
       done = true;
-      found.remove();
+      discovered.remove();
       stopped.remove();
+      stopSoon();
       void BleManager.stopScan().catch(() => {});
-      fn();
+      if (found.size) resolve([...found.values()]);
+      else reject(err ?? new Error("Couldn't find your earbuds. Take them out of the case and close other apps that control them."));
     };
-    const found = BleManager.onDiscoverPeripheral((p) => {
-      if (isEarbuds(p)) finish(() => resolve(p.id));
+    const discovered = BleManager.onDiscoverPeripheral((p) => {
+      if (done || found.has(p.id) || !mayBeEarbuds(p, soundName)) return;
+      const knownName = knownEarbuds().find((k) => k.id === p.id)?.name;
+      found.set(p.id, { id: p.id, name: knownName || (p.name ?? p.advertising?.localName ?? "").trim() || "Earbuds" });
+      if (found.size === 1) stopSoon = later(() => finish(), COLLECT_MS);
     });
-    const stopped = BleManager.onStopScan(() =>
-      finish(() => reject(new Error("Couldn't find your earbuds. Take them out of the case and close other apps that control them."))),
-    );
-    BleManager.scan({ seconds: SCAN_S }).catch((e) => finish(() => reject(e)));
+    const stopped = BleManager.onStopScan(() => finish());
+    BleManager.scan({ seconds: SCAN_S }).catch((e) => finish(e));
   });
 }
 
-/** Finds the earbuds over Bluetooth LE and opens the JieLi channel.
- * `reuse` reconnects to the earbuds found before, e.g. after they went back in the case. `ask`: Android's question
- * for Bluetooth access may show (the user tapped Connect); otherwise a missing access just fails the try. */
-export async function connectEarbuds({ reuse = false, ask = false } = {}): Promise<Transport> {
-  if (NO_BLUETOOTH) {
-    known = "sample";
-    await new Promise((r) => setTimeout(r, 700)); // like finding real ones
-    return sampleTransport();
+export type ConnectOptions = {
+  /** Android's question for Bluetooth access may show (the user tapped Connect); otherwise a missing access fails. */
+  ask?: boolean;
+  /** This pair and no other: the same earbuds again after a drop, or a pair the user picked. */
+  to?: string;
+  /** Look for earbuds afresh (a scan), not the ones playing here or used last: "Look for other earbuds". */
+  look?: boolean;
+  /** A scan found several pairs and none plays here: asks the user which (undefined: they didn't pick). Without it,
+   * Shono doesn't guess: the try fails. */
+  pick?: (found: FoundEarbuds[]) => Promise<string | undefined>;
+};
+
+/** Expo Go: three sample pairs "nearby" (SAMPLE_PAIRS), picked the way real ones are: the pair asked for, else the pair
+ * used last, else (none yet, or "Look for other earbuds") the user's pick from all three. */
+async function connectSample({ to, look, pick }: ConnectOptions): Promise<Transport> {
+  await new Promise((r) => setTimeout(r, 700)); // like finding real ones
+  const byId = (id?: string) => SAMPLE_PAIRS.find((p) => p.id === id);
+  let id = to ?? (look ? undefined : knownEarbuds()[0]?.id);
+  if (id && !byId(id)) id = SAMPLE_PAIRS[0].id; // remembered before there were several samples
+  if (!id) {
+    id = pick ? await pick(SAMPLE_PAIRS.map((p) => ({ ...p }))) : undefined;
+    if (!id) throw new Error("Pick your earbuds to connect.");
   }
+  const pair = byId(id) ?? SAMPLE_PAIRS[0];
+  return { ...sampleTransport(pair.name), id: pair.id };
+}
+
+/** Finds earbuds over Bluetooth LE and opens the JieLi channel: the pair playing on this phone first, then the pair
+ * used last (no scan needed), then, with Shono on screen, a scan; several found: the one playing here, or the user's
+ * pick. The link's `id` is the pair's control address. */
+export async function connectEarbuds({ ask = false, to, look = false, pick }: ConnectOptions = {}): Promise<Transport> {
+  if (NO_BLUETOOTH) return connectSample({ to, look, pick });
   const BleManager = await startBle();
   if (!(ask ? (await requestBluetoothAccess()) === "granted" : await hasBluetoothAccess()))
     throw new Error(needsLocation() ? "Shono needs location access to look for your earbuds." : "Shono needs Nearby devices access to reach your earbuds.");
   if ((await BleManager.checkState()) !== "on") throw new Error("Bluetooth is off. Turn it on to reach your earbuds.");
   // give up on an attempt after a while, like on Windows: a pending connect can sit on earbuds that went away
-  const attempt = async (to: string) => {
+  const attempt = async (address: string) => {
     let cancel = () => {};
     await Promise.race([
-      BleManager.connect(to),
+      BleManager.connect(address),
       new Promise<never>((_, reject) => {
         cancel = later(() => {
-          void BleManager.disconnect(to).catch(() => {});
+          void BleManager.disconnect(address).catch(() => {});
           reject(new Error("The earbuds didn't answer."));
         }, CONNECT_TIMEOUT_MS);
       }),
     ]).finally(() => cancel());
   };
-  const link = async (to: string) => {
+  const link = async (address: string) => {
     const started = Date.now();
-    await attempt(to).catch(async (e) => {
+    await attempt(address).catch(async (e) => {
       if (Date.now() - started > FAST_FAIL_MS) throw e; // timed out: the earbuds aren't reachable right now
       await sleep(RETRY_MS);
-      await attempt(to);
+      await attempt(address);
     });
   };
-  const playing = await earbudsPlayingHere();
-  const last = playing !== "unknown" && playing ? playing : lastEarbuds();
-  let id: string;
-  if (reuse) {
-    if (!last) throw new Error("No earbuds found yet.");
-    await link((id = last));
-  } else {
-    // the earbuds playing on this phone, or the ones from last time, first (no scan needed); then a scan for any
-    const direct = last ? await link(last).then(() => true, () => false) : false;
+  /** A device never met that keeps not answering is taken for one without Bluetooth LE (a car stereo) after a few tries. */
+  const missed = (address: string) => {
+    if (knownEarbuds().some((k) => k.id === address)) return;
+    const n = (misses.get(address) ?? 0) + 1;
+    misses.set(address, n);
+    if (n >= MISSES_TO_GIVE_UP) markIncompatible(address);
+  };
+
+  const now = await soundNow();
+  const aim = now === "unknown" ? target(knownEarbuds(), undefined) : now;
+  const first = to ?? (look ? undefined : aim.id);
+  let id: string | undefined;
+  if (first && (await link(first).then(() => true, () => false))) id = first;
+  else if (first && !to) missed(first);
+  if (!id) {
+    // a pair the user (or a relink) named, and it didn't answer: no other pair instead
+    if (to) throw new Error("The earbuds didn't answer.");
     // in the background Android shows a scan nothing while the screen is off: fail now, so the next direct try comes
     // sooner (it used to scan 8 s in vain after every miss)
-    if (!direct && last && AppState.currentState !== "active") throw new Error("The earbuds didn't answer.");
-    id = direct ? last! : await find(BleManager);
-    if (!direct) await link(id);
-    known = id;
-    savePref(LAST_KEY, id);
+    if (AppState.currentState !== "active") throw new Error("The earbuds didn't answer.");
+    const found = await find(BleManager, aim.soundName);
+    let choice = look ? (found.length === 1 ? found[0].id : undefined) : pickFound(found, aim.soundName);
+    if (!choice && pick) choice = await pick(found);
+    if (!choice) throw new Error(found.length > 1 ? "Pick your earbuds to connect." : "Couldn't find your earbuds.");
+    await link(choice);
+    id = choice;
   }
   // full speed while the link opens; the app's pace (below) once it's set up. In the background the low-power pace
   // used to start at once, so the handshake, the reads and the put-back after power-up took several seconds
   void BleManager.requestConnectionPriority(id, 1).catch(() => {});
   const mtu = await BleManager.requestMTU(id, MTU).catch(() => 23);
-  await BleManager.retrieveServices(id, [SERVICE]);
+  const info = await BleManager.retrieveServices(id, [SERVICE]);
+  // no JieLi control service: these aren't earbuds Shono can talk to (a speaker, a car stereo, another brand's protocol)
+  const services = info.services?.map((x) => x.uuid.toLowerCase()) ?? [];
+  if (services.length && !services.some((u) => u === SERVICE || u === "ae00")) {
+    await BleManager.disconnect(id).catch(() => {});
+    markIncompatible(id);
+    throw new Error("Those earbuds don't work with Shono yet.");
+  }
+  compatibleAgain(id);
 
   // the link's pace once it's set up: low power in the background (the radios of both phone and earbuds wake ~3-6x
   // less; a put-back takes ~0.3-0.5 s there), balanced on screen (the user's choice)
@@ -255,6 +359,7 @@ export async function connectEarbuds({ reuse = false, ask = false } = {}): Promi
   // one write at a time, each frame in one packet (the library splits at 20 bytes unless told the MTU)
   let writing: Promise<unknown> = Promise.resolve();
   return {
+    id,
     name: "Earbuds",
     write: (b) => {
       const done = writing.then(() => BleManager.writeWithoutResponse(id, SERVICE, WRITE, Array.from(b), mtu - 3, 0));
